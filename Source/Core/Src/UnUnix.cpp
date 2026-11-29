@@ -16,6 +16,8 @@
 #elif defined(PLATFORM_DREAMCAST)
 #include <kos.h>
 #include <dirent.h>
+#elif defined(PLATFORM_WII)
+// Wii uses the POSIX headers provided by newlib and libogc below.
 #else
 #error "Unsupported platform."
 #endif
@@ -111,7 +113,7 @@ UBOOL USystem::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 	}
 	else if( ParseCommand( &Cmd, TEXT("RELAUNCH") ) )
 	{
-#ifndef PLATFORM_DREAMCAST
+#if !defined(PLATFORM_DREAMCAST) && !defined(PLATFORM_WII)
 		debugf( TEXT("Relaunch: %s"), Cmd );
 		GConfig->Flush( 0 );
 
@@ -132,6 +134,8 @@ UBOOL USystem::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		} else {
 			appRequestExit( 0 );
 		}
+#elif defined(PLATFORM_WII)
+		// TODO(UTW-11): implement process launching through the Wii platform layer.
 #endif
 		return 1;
 	}
@@ -354,7 +358,7 @@ void appDebugBreak()
 
 void appCreateProc( const TCHAR* URL, const TCHAR* Parms )
 {
-#ifndef PLATFORM_DREAMCAST
+#if !defined(PLATFORM_DREAMCAST) && !defined(PLATFORM_WII)
 	guard(appCreateProc);
 
 	debugf( TEXT("Create Proc: %s %s"), URL, Parms );
@@ -382,6 +386,8 @@ void appCreateProc( const TCHAR* URL, const TCHAR* Parms )
 		INT error = execv( URL, argv );
 
 	unguard;
+#elif defined(PLATFORM_WII)
+	// TODO(UTW-11): implement process launching through the Wii platform layer.
 #endif
 }
 
@@ -743,6 +749,11 @@ void appPlatformInit()
 	// Get CPU info.
 	GPageSize = 4096; // TODO: sysconf?
 	GProcessorCount = SDL_GetCPUCount();
+#elif defined(PLATFORM_WII)
+	debugf( NAME_Init, "Detected: Nintendo Wii / libogc" );
+	GSecondsPerCycle = 1.0 / 1000000.0;
+	GPageSize = 4096;
+	GProcessorCount = 1;
 #endif // PLATFORM_
 	unguard;
 }
@@ -831,6 +842,10 @@ CORE_API DOUBLE appSeconds()
 	return (DOUBLE)SDL_GetPerformanceCounter() * GSecondsPerCycle;
 #elif defined(PLATFORM_DREAMCAST)
 	return (DOUBLE)timer_us_gettime64() * GSecondsPerCycle;
+#elif defined(PLATFORM_WII)
+	struct timeval Time;
+	gettimeofday( &Time, NULL );
+	return (DOUBLE)Time.tv_sec + (DOUBLE)Time.tv_usec / 1000000.0;
 #else
 	return 0;
 #endif
@@ -846,6 +861,10 @@ CORE_API DWORD appCycles()
 	return SDL_GetPerformanceCounter();
 #elif defined(PLATFORM_DREAMCAST)
 	return (DOUBLE)timer_us_gettime64();
+#elif defined(PLATFORM_WII)
+	struct timeval Time;
+	gettimeofday( &Time, NULL );
+	return (DWORD)(Time.tv_sec * 1000000ULL + Time.tv_usec);
 #else
 	return 0;
 #endif

@@ -35,7 +35,9 @@ Revision history:
 	#include <netinet/in.h>
 	#include <arpa/inet.h>
 	#include <netdb.h>
+	#if !defined(PLATFORM_WII)
 	#include <sys/uio.h>
+	#endif
 	#include <sys/ioctl.h>
 	#include <sys/time.h>
 	#include <errno.h>

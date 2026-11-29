@@ -195,7 +195,10 @@ TCHAR* SocketError( INT Code )
 		case EPROTOTYPE:			return TEXT("EPROTOTYPE");
 		case ENOPROTOOPT:			return TEXT("ENOPROTOOPT");
 		case EPROTONOSUPPORT:		return TEXT("EPROTONOSUPPORT");
+// TODO(UTW-21): map the optional socket errno values omitted by libogc.
+#ifndef PLATFORM_WII
 		case ESOCKTNOSUPPORT:		return TEXT("ESOCKTNOSUPPORT");
+#endif
 		case EOPNOTSUPP:			return TEXT("EOPNOTSUPP");
 		case EPFNOSUPPORT:			return TEXT("EPFNOSUPPORT");
 		case EAFNOSUPPORT:			return TEXT("EAFNOSUPPORT");
@@ -209,7 +212,9 @@ TCHAR* SocketError( INT Code )
 		case ENOBUFS:				return TEXT("ENOBUFS");
 		case EISCONN:				return TEXT("EISCONN");
 		case ENOTCONN:				return TEXT("ENOTCONN");
+#ifndef PLATFORM_WII
 		case ESHUTDOWN:				return TEXT("ESHUTDOWN");
+#endif
 		case ETOOMANYREFS:			return TEXT("ETOOMANYREFS");
 		case ETIMEDOUT:				return TEXT("ETIMEDOUT");
 		case ECONNREFUSED:			return TEXT("ECONNREFUSED");
@@ -218,10 +223,14 @@ TCHAR* SocketError( INT Code )
 		case EHOSTDOWN:				return TEXT("EHOSTDOWN");
 		case EHOSTUNREACH:			return TEXT("EHOSTUNREACH");
 		case ENOTEMPTY:				return TEXT("ENOTEMPTY");
+#ifndef PLATFORM_WII
 		case EUSERS:				return TEXT("EUSERS");
+#endif
 		case EDQUOT:				return TEXT("EDQUOT");
 		case ESTALE:				return TEXT("ESTALE");
+#ifndef PLATFORM_WII
 		case EREMOTE:				return TEXT("EREMOTE");
+#endif
 		case HOST_NOT_FOUND:		return TEXT("HOST_NOT_FOUND");
 		case TRY_AGAIN:				return TEXT("TRY_AGAIN");
 		case NO_RECOVERY:			return TEXT("NO_RECOVERY");

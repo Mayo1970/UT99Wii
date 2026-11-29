@@ -345,7 +345,7 @@ void UObject::execBoolVariable( FFrame& Stack, RESULT_DECL )
 
 	// Get bool variable.
 	BYTE B = *Stack.Code++;
-#ifdef PLATFORM_DREAMCAST
+#if defined(PLATFORM_DREAMCAST) || defined(PLATFORM_BIG_ENDIAN)
 	UBoolProperty* Property;
 	__builtin_memcpy( &Property, Stack.Code, sizeof( Property ) );
 #else
@@ -763,10 +763,22 @@ IMPLEMENT_FUNCTION( UObject, EX_StringConst, execStringConst );
 void UObject::execUnicodeStringConst( FFrame& Stack, RESULT_DECL )
 {
 	guardSlow(UObject::execStringConst);
+#ifdef PLATFORM_BIG_ENDIAN
+	TArray<UNICHAR> Unicode;
+	for(;;)
+	{
+		_WORD Ch = (_WORD)Stack.ReadWord();
+		new(Unicode)UNICHAR(Ch);
+		if( !Ch )
+			break;
+	}
+	*(FString*)Result = appFromUnicode( &Unicode(0) );
+#else
 	*(FString*)Result = appFromUnicode((UNICHAR*)Stack.Code);
 	while( *(_WORD*)Stack.Code )
 		Stack.Code+=sizeof(_WORD);
 	Stack.Code+=sizeof(_WORD);
+#endif
 	unguardexecSlow;
 }
 IMPLEMENT_FUNCTION( UObject, EX_UnicodeStringConst, execUnicodeStringConst );
@@ -2220,7 +2232,7 @@ IMPLEMENT_FUNCTION( UObject, EX_RotationConst, execRotationConst );
 void UObject::execVectorConst( FFrame& Stack, RESULT_DECL )
 {
 	guardSlow(UObject::execVectorConst);
-#ifdef PLATFORM_DREAMCAST
+#if defined(PLATFORM_DREAMCAST) || defined(PLATFORM_BIG_ENDIAN)
 	FVector Temp;
 	__builtin_memcpy(&Temp, Stack.Code, sizeof(FVector));
 	*(FVector*)Result = Temp;

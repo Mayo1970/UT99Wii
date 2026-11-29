@@ -40,11 +40,8 @@ class ENGINE_API FColor
 {
 public:
 	// Variables.
-#if __INTEL_BYTE_ORDER__
+	// Memory order must match the script struct Object.Color on every platform.
 	BYTE R,G,B,A;
-#else
-	BYTE A,B,G,R;
-#endif
 
 	// Constructors.
 	FColor() {}
@@ -85,17 +82,17 @@ public:
 	}
 	DWORD TrueColor() const
 	{
-		DWORD D=*(DWORD*)this;
+		DWORD D=INTEL_ORDER(*(DWORD*)this);
 		return ((D&0xff)<<16) + (D&0xff00) + ((D&0xff0000)>>16);
 	}
 	_WORD HiColor565() const
 	{
-		DWORD D=GET_COLOR_DWORD(*this);
+		DWORD D=INTEL_ORDER(GET_COLOR_DWORD(*this));
 		return ((D&0xf8) << 8) + ((D&0xfC00) >> 5) + ((D&0xf80000) >> 19);
 	}
 	_WORD HiColor555() const
 	{
-		DWORD D=GET_COLOR_DWORD(*this);
+		DWORD D=INTEL_ORDER(GET_COLOR_DWORD(*this));
 		return ((D&0xf8) << 7) + ((D&0xf800) >> 6) + ((D&0xf80000) >> 19);
 	}
 	inline _WORD RGB888ToARGB1555() const
@@ -256,7 +253,7 @@ class ENGINE_API UBitmap : public UObject
 	INT			UClamp, VClamp;		// Clamped width, must be <= size.
 	FColor		MipZero;			// Overall average color of texture.
 	FColor		MaxColor;			// Maximum color for normalization.
-	DOUBLE		LastUpdateTime;		// Last time texture was locked for rendering.
+	DOUBLE		LastUpdateTime GCC_PACK(4);		// Last time texture was locked for rendering.
 
 	// Static.
 	static class UClient* __Client;

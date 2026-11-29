@@ -725,7 +725,9 @@ void appPlatformInit()
 	srand( (unsigned)time( NULL ) );
 
 	// CPU speed.
+#if __INTEL__
 	GTimestamp = 1;
+#endif
 #if defined(PLATFORM_DREAMCAST)
 	debugf( NAME_Init, "Detected: Dreamcast / KOS" );
 

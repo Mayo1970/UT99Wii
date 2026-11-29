@@ -25,12 +25,12 @@ public:
 	virtual void SerializeBits( void* V, INT LengthBits )
 	{
 		Serialize( V, (LengthBits+7)/8 );
-		if( IsLoading() )
+		if( IsLoading() && (LengthBits&7) )
 			((BYTE*)V)[LengthBits/8] &= ((1<<(LengthBits&7))-1);
 	}
 	virtual void SerializeInt( DWORD& Value, DWORD Max )
 	{
-		*this << *(DWORD*)Value;
+		*this << Value;
 	}
 	virtual void Preload( UObject* Object )
 	{}

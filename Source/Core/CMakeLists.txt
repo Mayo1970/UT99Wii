@@ -12,6 +12,7 @@ set(SRC_FILES
   "Src/UnClass.cpp"
   "Src/UnCache.cpp"
   "Src/UnBits.cpp"
+  "Src/UnEndianDump.cpp"
   "Src/UnAnsi.cpp"
   "Src/Core.cpp"
   "Src/UFactory.cpp"

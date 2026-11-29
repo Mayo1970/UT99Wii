@@ -1,0 +1,79 @@
+# Copyrighted game data, never commit
+/UnrealTournament/
+/UT99/
+/System/
+/Maps/
+/Textures/
+/Sounds/
+/Music/
+/Help/
+/Logs/
+/Save/
+/NetGamesUSA.com/
+*.u
+*.utx
+*.uax
+*.umx
+*.unr
+*.uxx
+*.int
+!/packaging/**/*.int
+*.iso
+*.cue
+*.bin
+*.cdi
+*.zip
+*.7z
+*.rar
+
+# Prebuilt Windows binaries (proprietary, not used by the Wii build)
+*.lib
+*.dll
+*.exe
+*.pdb
+*.obj
+
+# Visual SourceSafe leftovers
+*.scc
+
+# Build output
+/build/
+/build_*/
+/dist/
+/dist-debug/
+/sd/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+*.o
+*.d
+*.a
+*.elf
+*.dol
+*.map
+*.gch
+
+# User data and logs
+*.log
+UnrealTournament.ini
+User.ini
+!/packaging/**/UnrealTournament.ini
+!/packaging/**/User.ini
+.DS_Store
+Thumbs.db
+
+# Toolchain downloads
+*.tar.gz
+*.tar.xz
+*.tar.zst
+*.pkg.tar.*
+
+# Sprint plan and board (local only)
+/plan/
+
+# AI tooling
+.claude/
+CLAUDE.md
+.codex/
+.agents/
+AGENTS.md

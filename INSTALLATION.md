@@ -1,0 +1,91 @@
+# Installation
+
+The Wii build is in development. The build and data layout below is the target layout. The build steps work from milestone M1.
+
+## Requirements
+
+1. A Wii, or a Wii U in vWii mode.
+2. The Homebrew Channel installed on the console.
+3. An SD card or a USB drive, formatted as FAT32.
+4. Your own copy of Unreal Tournament for PC, version 400 or 432.
+
+## Build
+
+Build the app with one of these commands:
+
+```
+tools/docker-make.sh dist
+tools/docker-make.ps1 dist
+```
+
+The `docker-make` scripts build in the devkitPPC Docker image.
+
+The output is in `dist/apps/ut99wii/`.
+
+There are two builds:
+
+- Release (default): does not write a log file.
+- Debug: add `WII_DEBUG=1` to the command. It writes `ut99wii.log`. The output is in `dist-debug/apps/ut99wii/`.
+
+## Install
+
+1. Copy the `apps/ut99wii/` folder to the root of the SD card or USB drive.
+2. Check the result. The file `sd:/apps/ut99wii/boot.dol` (or `usb:/apps/ut99wii/boot.dol`) must exist.
+
+## Add the game data
+
+The game data is not included. It is copyrighted. You must supply it.
+
+Copy these folders from your Unreal Tournament v400 PC installation to `apps/ut99wii/`:
+
+1. `System/`: copy the `.u` and `.int` files. Do not copy the `.exe`, `.dll` and `.ini` files. The Wii build uses its own `.ini` files.
+2. `Maps/`
+3. `Textures/`
+4. `Sounds/`
+5. `Music/`
+
+The final tree looks like this:
+
+```
+apps/ut99wii/
+  boot.dol
+  meta.xml
+  icon.png
+  System/
+    UnrealTournament.ini   (from the Wii build)
+    User.ini               (from the Wii build)
+    *.u
+    *.int
+  Maps/
+  Textures/
+  Sounds/
+  Music/
+```
+
+## Data search order
+
+The game looks for the data folder in this order:
+
+1. The folder that holds `boot.dol`. You can give the app folder any name, for example `apps/MyUT/`.
+2. `sd:/apps/ut99wii/`
+3. `usb:/apps/ut99wii/`
+
+Step 1 needs a loader that gives the DOL path, such as the Homebrew Channel. Steps 2 and 3 also work without it, for example when Dolphin boots the DOL directly.
+
+## Settings and logs
+
+The game writes these files to `apps/ut99wii/System/`:
+
+- `UnrealTournament.ini` and `User.ini`: settings and control bindings.
+- `ut99wii.log`: log file. Debug build only.
+
+## Launch the game
+
+1. Insert the SD card or USB drive.
+2. Start the Homebrew Channel.
+3. Select UT99Wii.
+4. Press HOME to return to the Homebrew Channel.
+
+## Controls
+
+See the "Wii controls" section in [README.md](README.md#wii-controls).

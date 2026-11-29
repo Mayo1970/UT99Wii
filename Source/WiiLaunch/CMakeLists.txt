@@ -1,0 +1,24 @@
+project(UT99Wii CXX)
+
+set(CMAKE_EXECUTABLE_SUFFIX ".elf")
+
+add_executable(${PROJECT_NAME} Src/WiiLaunch.cpp)
+
+target_compile_definitions(${PROJECT_NAME} PRIVATE UNREAL_EXPORTS UPACKAGE_NAME=${PROJECT_NAME})
+
+set(LINK_PACKAGES ${INSTALL_TARGETS})
+target_link_libraries(${PROJECT_NAME} PRIVATE
+  -Wl,--whole-archive ${LINK_PACKAGES} -Wl,--no-whole-archive
+  wiiuse bte ogc m
+)
+
+find_program(WII_ELF2DOL elf2dol HINTS "${DEVKITPRO}/tools/bin")
+if(NOT WII_ELF2DOL)
+  message(FATAL_ERROR "elf2dol not found in PATH or ${DEVKITPRO}/tools/bin")
+endif()
+
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+  COMMAND "${WII_ELF2DOL}" "$<TARGET_FILE:${PROJECT_NAME}>" "${CMAKE_BINARY_DIR}/boot.dol"
+  COMMENT "Converting UT99Wii ELF to boot.dol"
+  VERBATIM
+)

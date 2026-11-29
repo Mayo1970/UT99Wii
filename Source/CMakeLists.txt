@@ -339,6 +339,10 @@ if(BUILD_UNREALTOURNAMENT)
   list(APPEND INSTALL_TARGETS UnrealTournament)
 endif()
 
+if(PLATFORM_WII)
+  add_subdirectory(WiiLaunch)
+endif()
+
 # assemble all modules and pdbs in one dir
 
 if(BUILD_DCUTIL)

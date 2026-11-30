@@ -2022,7 +2022,14 @@ void UFireTexture::RedrawSparks()
 				BYTE TempSpeedX = SignedPhaseTable[ (ThisSpark->ByteB+64 ) & 255 ];
 				BYTE TempSpeedY = SignedPhaseTable[  ThisSpark->ByteB ];
 
+#if __INTEL_BYTE_ORDER__
 				*(_WORD*) &(ThisSpark->ByteA) +=  (_WORD) ThisSpark->ByteD << 4 ;   // Add angle delta (4:4) "fixed"-point)
+#else
+				// The 16-bit angle is stored low byte first (B:A).
+				DWORD Angle16 = ((DWORD)ThisSpark->ByteB << 8) + (DWORD)ThisSpark->ByteA + ((DWORD)ThisSpark->ByteD << 4);
+				ThisSpark->ByteA =    Angle16 & 0xFF;
+				ThisSpark->ByteB =  ( Angle16 >> 8 ) & 0xFF;
+#endif
 
 				// Advance position.
                 MoveSparkXY( ThisSpark, TempSpeedX, TempSpeedY ); 
@@ -3528,8 +3535,13 @@ void UWaterTexture::WaterRedrawDrops()
 
 		case DROP_BigWhirly: // Simple single-direction mover.  
 			{
+#if __INTEL_BYTE_ORDER__
 				DWORD Phase16 = ( *(DWORD*)&(Drops[S].ByteA) );
 				      Phase16=0xFFFF & ( Phase16 + *(_WORD*)&(Drops[S].ByteC) );
+#else
+				DWORD Phase16 = ((DWORD)Drops[S].ByteB << 8) + (DWORD)Drops[S].ByteA;
+				      Phase16=0xFFFF & ( Phase16 + ((DWORD)Drops[S].ByteD << 8) + (DWORD)Drops[S].ByteC );
+#endif
 
 				Drops[S].ByteB =  ( Phase16 >> 8 ) & 0xFF;
 				Drops[S].ByteA =    Phase16 & 0xFF;

@@ -1,5 +1,5 @@
 #!/bin/sh
-# UTW-8: dumps Core.u, Engine.u, BotPack.u and DM-Deck16][ on x86 (Docker) and on the Wii (Dolphin), then diffs.
+# UTW-8, UTW-9: dumps Core.u, Engine.u, BotPack.u and DM-Deck16][ on x86 (Docker) and on the Wii (Dolphin), then diffs.
 # Needs retail data in files/ (never committed) and the ut99wii-dolphin:2506 image (tools/dolphin_docker).
 # DUMP_TIMEOUT sets the Dolphin run time in seconds (default 900); the dump DOL never exits on its own.
 set -eu

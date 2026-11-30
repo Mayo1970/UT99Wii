@@ -7,9 +7,18 @@
 #include "FFileManagerLinux.h"
 #include "FConfigCacheIni.h"
 #include "UnEndianDump.h"
+#include "UnEndianDumpEngine.h"
 #include <limits.h>
 #include <stdlib.h>
 #include <unistd.h>
+
+extern void appRenderEndianDumpSelfTest( FOutputDevice& Out );
+
+static void RunEndianDumpSelfTests( FOutputDevice& Out )
+{
+	appDumpEngineEndianSelfTest( Out );
+	appRenderEndianDumpSelfTest( Out );
+}
 
 extern "C" { TCHAR GPackageEndianDump[64] = TEXT("EndianDump"); }
 
@@ -48,6 +57,7 @@ int main( int argc, char* argv[] )
 	{
 		appInit( TEXT("EndianDump"), TEXT(""), &Malloc, &Log, &Error, &Warn,
 			&FileManager, FConfigCacheIni::Factory, 0 );
+		appSetEndianDumpCallbacks( appDumpEngineBulkObject, RunEndianDumpSelfTests );
 		UObject::SetLanguage( TEXT("int") );
 		GIsClient = GIsServer = GIsEditor = GIsScriptable = 1;
 		if( !FileManager.SetDefaultDirectory( appFromAnsi(SystemDir) ) )

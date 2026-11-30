@@ -782,7 +782,13 @@ UBOOL UTexture::Compress( ETextureFormat InFormat, UBOOL Mipmap )
 		appMemcpy( &Buffer(0), &Mips(0).DataArray(0), USize*VSize*4 );
 	else
 		for( INT i=0; i<USize*VSize; i++ )
-			*(DWORD*)&Buffer(i) = Palette->Colors(Mips(0).DataArray(i)).TrueColor();
+		{
+			const FColor& Color = Palette->Colors(Mips(0).DataArray(i));
+			Buffer(i).rgba[0] = Color.B;
+			Buffer(i).rgba[1] = Color.G;
+			Buffer(i).rgba[2] = Color.R;
+			Buffer(i).rgba[3] = 0;
+		}
 	unguard;
 
 	// Copy to compressed mips.

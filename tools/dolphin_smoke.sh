@@ -6,6 +6,8 @@ IMAGE="$(printenv DOLPHIN_IMAGE)"
 [ -n "$IMAGE" ] || IMAGE=ut99wii-dolphin:2506
 TIMEOUT="$(printenv TIMEOUT)"
 [ -n "$TIMEOUT" ] || TIMEOUT=900
+RENDEV="$(printenv RENDEV)"
+[ -n "$RENDEV" ] || RENDEV=WiiDrv.NullRenderDevice
 OUT=build/wii-smoke
 winpath() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
 fail() { printf 'SMOKE FAIL: %s\n' "$*"; exit 1; }
@@ -26,7 +28,7 @@ done
 
 mkdir -p "$ROOT/$OUT/ini" "$ROOT/$OUT/user/Config" || fail "cannot create smoke output directory"
 # Values away from the defaults prove that the client reads its ini section.
-sed 's/^UseVSync=.*/UseVSync=False/; s/^SafeArea=.*/SafeArea=5/' 	"$ROOT/packaging/wii/System/UnrealTournament.ini" > "$ROOT/$OUT/ini/UnrealTournament.ini" || fail "cannot copy Wii UnrealTournament.ini"
+sed "s|^UseVSync=.*|UseVSync=False|; s|^SafeArea=.*|SafeArea=5|; s|^GameRenderDevice=.*|GameRenderDevice=$RENDEV|; s|^WindowedRenderDevice=.*|WindowedRenderDevice=$RENDEV|; s|^RenderDevice=.*|RenderDevice=$RENDEV|" 	"$ROOT/packaging/wii/System/UnrealTournament.ini" > "$ROOT/$OUT/ini/UnrealTournament.ini" || fail "cannot copy Wii UnrealTournament.ini"
 cat >> "$ROOT/$OUT/ini/UnrealTournament.ini" <<'SMOKE_INI'
 [Botpack.DeathMatchPlus]
 InitialBots=4
@@ -119,5 +121,8 @@ if grep -q 'UTW_SMOKE FAIL:' "$LOG"; then
 fi
 grep -q 'WiiVideo: mode .*vsync off, safe area 5%' "$LOG" || fail "WiiVideo mode line missing or ini values not applied"
 grep -q 'UTW_SMOKE PASS' "$LOG" || fail "UTW_SMOKE PASS line missing"
+if [ "$RENDEV" = GXDrv.GXRenderDevice ]; then
+	grep -q 'UTW_GXTEX ' "$LOG" || fail "UTW_GXTEX line missing"
+fi
 
 echo "SMOKE PASS"

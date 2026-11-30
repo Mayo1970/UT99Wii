@@ -15,12 +15,18 @@
 #include "FOutputDeviceAnsiError.h"
 #include "FFeedbackContextAnsi.h"
 #include "Engine.h"
+#ifdef UT99WII_SMOKE_TEST
+#include "GXDrv.h"
+#endif
 #if defined(UT99WII_ENDIAN_DUMP) || defined(UT99WII_MEM_TEST)
 #include <fat.h>
 #endif
 #ifdef UT99WII_VIDEO_TEST
 #include <math.h>
 #include <ogc/lwp_watchdog.h>
+#endif
+#ifdef UT99WII_TEX_TEST
+UBOOL RunWiiTextureTest();
 #endif
 #ifdef UT99WII_DRV_TEST
 #include <pthread.h>
@@ -473,7 +479,7 @@ static const TCHAR* RunWiiDrvSelfTests( FFileManagerWii& FileManager )
 }
 #endif
 
-#if !defined(UT99WII_DRV_TEST) && !defined(UT99WII_MEM_TEST) && !defined(UT99WII_ENDIAN_DUMP) && !defined(UT99WII_VIDEO_TEST)
+#if !defined(UT99WII_DRV_TEST) && !defined(UT99WII_MEM_TEST) && !defined(UT99WII_ENDIAN_DUMP) && !defined(UT99WII_VIDEO_TEST) && !defined(UT99WII_TEX_TEST)
 static UEngine* InitWiiEngine()
 {
 	guard(InitWiiEngine);
@@ -560,13 +566,19 @@ static void RunWiiSmokeChecks( UGameEngine* Engine, INT TickCount, UClass* BotCl
 	FLOAT GameTime = 0.f;
 	INT ComplexCalls = 0, GouraudCalls = 0, TileCalls = 0;
 	UNullRenderDevice* NullDevice = NULL;
+	UGXRenderDevice* GXDevice = NULL;
 
 	if( GLevel && GLevel->GetLevelInfo() )
 		GameTime = GLevel->GetLevelInfo()->TimeSeconds;
 	if( Engine && Engine->Client && Engine->Client->Viewports.Num() )
+	{
 		NullDevice = Cast<UNullRenderDevice>( Engine->Client->Viewports(0)->RenDev );
+		GXDevice = Cast<UGXRenderDevice>( Engine->Client->Viewports(0)->RenDev );
+	}
 	if( NullDevice )
 		NullDevice->GetDrawCallCounts( ComplexCalls, GouraudCalls, TileCalls );
+	else if( GXDevice )
+		GXDevice->GetDrawCallCounts( ComplexCalls, GouraudCalls, TileCalls );
 	if( GLevel && BotClass )
 		for( INT i=0; i<GLevel->Actors.Num(); ++i )
 		{
@@ -582,6 +594,20 @@ static void RunWiiSmokeChecks( UGameEngine* Engine, INT TickCount, UClass* BotCl
 	printf( "UTW_SMOKE bot moved over 100 units: %s\n", AnyBotMoved ? "yes" : "no" );
 	printf( "UTW_SMOKE game time: %.3f\n", GameTime );
 	printf( "UTW_SMOKE draw calls: complex=%d gouraud=%d tile=%d\n", ComplexCalls, GouraudCalls, TileCalls );
+	if( GXDevice )
+	{
+		FGXTextureCacheStats TextureStats;
+		TCHAR TextureLine[256];
+		GXDevice->GetTextureCacheStats( TextureStats );
+		GXDevice->GetTextureCacheStatsLine( TextureLine );
+		printf( "UTW_GXTEX %s\n", appToAnsi(TextureLine) );
+		if( !TextureStats.Uploads )
+			WiiSmokeSetFailure( Failure, TEXT("GX texture uploads were zero") );
+		if( !TextureStats.LightUploads )
+			WiiSmokeSetFailure( Failure, TEXT("GX light map uploads were zero") );
+		if( TextureStats.BytesUsed>WII_TEXTURE_CACHE_BYTES || TextureStats.PeakBytes>WII_TEXTURE_CACHE_BYTES )
+			WiiSmokeSetFailure( Failure, TEXT("GX texture cache exceeded 12 MB") );
+	}
 	INT Presents = WiiVideoGetPresentedFrames();
 	INT Xfb0Presents = WiiVideoGetXfbFrameCount( 0 );
 	INT Xfb1Presents = WiiVideoGetXfbFrameCount( 1 );
@@ -618,8 +644,8 @@ static void RunWiiSmokeChecks( UGameEngine* Engine, INT TickCount, UClass* BotCl
 		WiiSmokeSetFailure( Failure, TEXT("no bot moved more than 100 units") );
 	if( GameTime<=0.f )
 		WiiSmokeSetFailure( Failure, TEXT("game time did not advance") );
-	if( !NullDevice || ComplexCalls<=0 || GouraudCalls<=0 || TileCalls<=0 )
-		WiiSmokeSetFailure( Failure, TEXT("null renderer draw call count was zero") );
+	if( (!NullDevice && !GXDevice) || ComplexCalls<=0 || GouraudCalls<=0 || TileCalls<=0 )
+		WiiSmokeSetFailure( Failure, TEXT("renderer draw call count was zero") );
 	if( !HeapOk )
 		WiiSmokeSetFailure( Failure, TEXT("heap check failed") );
 
@@ -663,6 +689,12 @@ static void MainLoop( UEngine* Engine )
 
 #ifdef UT99WII_SMOKE_TEST
 		WiiSmokeObserveBots( CastChecked<UGameEngine>(Engine)->GLevel, BotClass, BotSamples, AnyBotMoved );
+		// The GX texture cache needs a moving view; the spectator camera stands still.
+		if( Cast<UGXRenderDevice>(Engine->Client->Viewports(0)->RenDev) && BotSamples.Num() )
+		{
+			APawn* Bot = BotSamples((TickCount/60)%BotSamples.Num()).Pawn;
+			Engine->Client->Viewports(0)->Actor->ViewTarget = Bot->bDeleteMe ? NULL : Bot;
+		}
 		if( ++TickCount>=600 )
 			GIsRequestingExit = 1;
 #else
@@ -835,6 +867,46 @@ int main( int Argc, char** Argv )
 	SYS_STDIO_Report( true );
 	printf( "%s\n", WiiVideoGetStatusLine( 1, 0 ) );
 	return RunWiiVideoTest() ? 0 : 1;
+#elif defined(UT99WII_TEX_TEST)
+	SYS_STDIO_Report( true );
+	printf( "%s\n", WiiVideoGetStatusLine( 1, 0 ) );
+	if( !WiiVideoStart() )
+	{
+		printf( "UTW_TEX FAIL: GX initialization\nUT99Wii: exit\n" );
+		WiiVideoShutdown();
+		return 1;
+	}
+	UBOOL HasDataRoot = WiiDrvInit( Argc, Argv );
+	appStrcpy( GModule, TEXT("UT99Wii") );
+	GIsStarted = GIsGuarded = 1;
+	UBOOL TextureTestOk = 0;
+	FFileManagerWii FileManager;
+	FOutputDeviceAnsiError Error;
+	FFeedbackContextAnsi Warn;
+	try
+	{
+		if( !HasDataRoot )
+			printf( "UTW_TEX FAIL: mount and data root\n" );
+		else if( !SetWiiLogFilename() )
+			printf( "UTW_TEX FAIL: log filename bounds\n" );
+		else
+		{
+			appInit( TEXT("UT99Wii"), TEXT("INI=UnrealTournament.ini USERINI=User.ini"),
+				&appWiiMalloc(), WiiEngineLog(), &Error, &Warn, &FileManager, FConfigCacheIni::Factory, 0 );
+			UObject::SetLanguage( TEXT("int") );
+			GIsEditor = 0;
+			GIsClient = GIsServer = GIsScriptable = 1;
+			GLazyLoad = 1;
+			TextureTestOk = RunWiiTextureTest();
+		}
+	}
+	catch( ... )
+	{
+		printf( "UTW_TEX FAIL: unexpected exception: %s\n", GErrorHist );
+	}
+	printf( TextureTestOk ? "UTW_TEX PASS\n" : "UTW_TEX FAIL\n" );
+	WiiDrvShutdown( &WiiLogFile );
+	return TextureTestOk ? 0 : 1;
 #elif defined(UT99WII_DRV_TEST)
 	SYS_STDIO_Report( true );
 	UBOOL HasDataRoot = WiiDrvInit( Argc, Argv );

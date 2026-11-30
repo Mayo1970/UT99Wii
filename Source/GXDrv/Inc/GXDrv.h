@@ -24,6 +24,8 @@ public:
 	virtual UBOOL Exec( const TCHAR* Cmd, FOutputDevice& Ar );
 	virtual void Lock( FPlane FlashScale, FPlane FlashFog, FPlane ScreenClear, DWORD RenderLockFlags, BYTE* HitData, INT* HitSize );
 	virtual void Unlock( UBOOL Blit );
+	virtual void EndFlash();
+	virtual void SetSceneNode( FSceneNode* Frame );
 	virtual void DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surface, FSurfaceFacet& Facet );
 	virtual void DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info, FTransTexture** Pts, int NumPts, DWORD PolyFlags, FSpanBuffer* Span );
 	virtual void DrawTile( FSceneNode* Frame, FTextureInfo& Info, FLOAT X, FLOAT Y, FLOAT XL, FLOAT YL, FLOAT U, FLOAT V, FLOAT UL, FLOAT VL, FSpanBuffer* Span, FLOAT Z, FPlane Color, FPlane Fog, DWORD PolyFlags );
@@ -40,6 +42,7 @@ public:
 	void GetTextureCacheStatsLine( TCHAR* Result ) const;
 
 private:
+	BITFIELD UsePrecache;
 	INT Width;
 	INT Height;
 	INT ComplexSurfaceCalls;
@@ -47,6 +50,7 @@ private:
 	INT TileCalls;
 	UBOOL Locked;
 	UBOOL PendingPresent;
+	UBOOL NeedsClear;
 	FGXTextureCache TextureCache;
 };
 

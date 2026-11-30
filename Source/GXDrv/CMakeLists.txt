@@ -1,6 +1,6 @@
 project(GXDrv CXX)
 
-add_library(${PROJECT_NAME} ${LIB_TYPE} Src/GXDrv.cpp Src/GXTextureCache.cpp Src/GXTextureConvert.cpp)
+add_library(${PROJECT_NAME} ${LIB_TYPE} Src/GXDrv.cpp Src/GXDraw.cpp Src/GXTextureCache.cpp Src/GXTextureConvert.cpp)
 
 target_include_directories(${PROJECT_NAME}
   PUBLIC

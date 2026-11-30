@@ -120,7 +120,12 @@ void ULevel::ShrinkLevel()
 void ULevel::DetailChange( UBOOL NewDetail )
 {
 	guard(ULevel::DetailChange);
+#ifdef PLATFORM_BIG_ENDIAN
+	// A BITFIELD flag is the top bit here, which a 1-bit field would drop.
+	GetLevelInfo()->bHighDetailMode = NewDetail!=0;
+#else
 	GetLevelInfo()->bHighDetailMode = NewDetail;
+#endif
 	if( GetLevelInfo()->Game )
 		GetLevelInfo()->Game->eventDetailChange();
 	unguard;

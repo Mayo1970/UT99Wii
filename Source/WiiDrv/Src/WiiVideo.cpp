@@ -186,6 +186,19 @@ void WiiVideoPresent( int VSync )
 	GBackFramebuffer ^= 1;
 }
 
+const void* WiiVideoGetFrontFramebuffer(void)
+{
+	return GVideoInitialized ? GFramebuffers[GBackFramebuffer ^ 1] : NULL;
+}
+
+void WiiVideoSetCopyFilter( int Enable )
+{
+	if( !GGXStarted )
+		return;
+	GX_SetCopyFilter( GVideoMode.aa, GVideoMode.sample_pattern, Enable ? GX_TRUE : GX_FALSE,
+		Enable ? GVideoMode.vfilter : NULL );
+}
+
 void WiiVideoSetSafeArea( int Percent )
 {
 	GSafeArea = ClampSafeArea( Percent );

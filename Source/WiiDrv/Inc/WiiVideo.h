@@ -6,6 +6,8 @@ int WiiVideoStart(void);
 void WiiVideoShutdown(void);
 void WiiVideoBeginFrame(float Red, float Green, float Blue);
 void WiiVideoPresent(int VSync);
+const void* WiiVideoGetFrontFramebuffer(void);
+void WiiVideoSetCopyFilter(int Enable);
 void WiiVideoSetSafeArea(int Percent);
 
 int WiiVideoGetLogicalWidth(void);

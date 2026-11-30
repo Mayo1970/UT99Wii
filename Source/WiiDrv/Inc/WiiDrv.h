@@ -74,10 +74,13 @@ public:
 	virtual void MakeCurrent( UViewport* InViewport );
 	virtual void Poll();
 	virtual UViewport* CurrentViewport();
+	void StaticConstructor();
 
 	void TryRenderDevice( UWiiViewport* Viewport, const TCHAR* ClassName );
 
 private:
+	BITFIELD UseVSync;
+	INT SafeArea;
 	UViewport* FullscreenViewport;
 };
 

@@ -2,20 +2,56 @@
 
 #include <gccore.h>
 #include <ogc/console.h>
-#include <ogc/pad.h>
-#include <wiiuse/wpad.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
 #include "FOutputDeviceStdout.h"
+#include "FOutputDeviceFile.h"
 #include "FMallocWii.h"
-#if defined(UT99WII_ENDIAN_DUMP) || defined(UT99WII_MEM_TEST)
-#include <fat.h>
-#include "FFileManagerLinux.h"
-#include "Engine.h"
+#include "FFileManagerWii.h"
+#include "WiiDrv.h"
 #include "FConfigCacheIni.h"
 #include "FOutputDeviceAnsiError.h"
 #include "FFeedbackContextAnsi.h"
+#if defined(UT99WII_ENDIAN_DUMP) || defined(UT99WII_MEM_TEST) || defined(UT99WII_DRV_TEST)
+#include "Engine.h"
 #endif
+#if defined(UT99WII_ENDIAN_DUMP) || defined(UT99WII_MEM_TEST)
+#include <fat.h>
+#endif
+#ifdef UT99WII_DRV_TEST
+#include <pthread.h>
+#include <ogc/lwp.h>
+#include <ogc/cond.h>
+#include <ogc/mutex.h>
+#include <malloc.h>
+#include <sys/time.h>
+#endif
+
+static FOutputDeviceFile WiiLogFile;
+static FOutputDeviceStdout WiiStdoutLog;
+
+static UBOOL SetWiiLogFilename()
+{
+#ifdef UT99WII_LOG_FILE
+	char Filename[1024];
+	int Written = snprintf( Filename, sizeof(Filename), "%sut99wii.log", appBaseDir() );
+	if( Written < 0 || (size_t)Written >= sizeof(Filename) )
+		return 0;
+	appStrcpy( WiiLogFile.Filename, appFromAnsi(Filename) );
+#endif
+	return 1;
+}
+
+static FOutputDevice* WiiEngineLog()
+{
+#ifdef UT99WII_LOG_FILE
+	return &WiiLogFile;
+#else
+	return &WiiStdoutLog;
+#endif
+}
+
 #ifdef UT99WII_ENDIAN_DUMP
 #include "UnEndianDump.h"
 #include "UnEndianDumpEngine.h"
@@ -42,7 +78,7 @@ static void RunEndianDump()
 	FOutputDeviceStdout Log;
 	FOutputDeviceAnsiError Error;
 	FFeedbackContextAnsi Warn;
-	FFileManagerLinux FileManager;
+	FFileManagerWii FileManager;
 	appStrcpy( GModule, TEXT("UT99Wii") );
 	GIsStarted = GIsGuarded = 1;
 	UBOOL Ok = 0;
@@ -91,7 +127,7 @@ static void RunMemoryBudgetTest()
 	FOutputDeviceStdout Log;
 	FOutputDeviceAnsiError Error;
 	FFeedbackContextAnsi Warn;
-	FFileManagerLinux FileManager;
+	FFileManagerWii FileManager;
 	FMallocWii& Malloc = appWiiMalloc();
 	const char* Stage = "appInit";
 	UBOOL Ok = 0;
@@ -173,9 +209,265 @@ static void RunMemoryBudgetTest()
 }
 #endif
 
+#ifdef UT99WII_DRV_TEST
+static pthread_mutex_t WiiTestPthreadMutex = PTHREAD_MUTEX_INITIALIZER;
+static volatile INT WiiTestPthreadCount = 0;
+static volatile UBOOL WiiTestDetachedDone = 0;
+static mutex_t WiiTestLwpMutex;
+static cond_t WiiTestLwpCondition;
+static volatile UBOOL WiiTestLwpReady = 0;
+
+static void* WiiTestPthreadEntry( void* Arg )
+{
+	pthread_mutex_lock( &WiiTestPthreadMutex );
+	++WiiTestPthreadCount;
+	pthread_mutex_unlock( &WiiTestPthreadMutex );
+	if( Arg )
+		WiiTestDetachedDone = 1;
+	return (void*)1;
+}
+
+static void* WiiTestLwpEntry( void* Arg )
+{
+	LWP_MutexLock( WiiTestLwpMutex );
+	WiiTestLwpReady = 1;
+	LWP_CondSignal( WiiTestLwpCondition );
+	LWP_MutexUnlock( WiiTestLwpMutex );
+	return NULL;
+}
+
+static DOUBLE WiiTestWallSeconds()
+{
+	struct timeval Time;
+	gettimeofday( &Time, NULL );
+	return (DOUBLE)Time.tv_sec + (DOUBLE)Time.tv_usec / 1000000.0;
+}
+
+static UBOOL WiiTestHasName( TArray<FString>& Names, const TCHAR* Name )
+{
+	for( INT i=0; i<Names.Num(); ++i )
+		if( appStricmp( *Names(i), Name ) == 0 )
+			return 1;
+	return 0;
+}
+
+static UBOOL WiiTestHasDotEntry( TArray<FString>& Names )
+{
+	for( INT i=0; i<Names.Num(); ++i )
+		if( appStrcmp( *Names(i), TEXT(".") ) == 0 || appStrcmp( *Names(i), TEXT("..") ) == 0 )
+			return 1;
+	return 0;
+}
+
+static UBOOL WiiTestConfigEquals( const TCHAR* Section, const TCHAR* Key, const TCHAR* Expected )
+{
+	const TCHAR* Value = GConfig->GetStr( Section, Key );
+	return Value && appStricmp( Value, Expected ) == 0;
+}
+
+static UBOOL WiiTestConfigSectionHas( const TCHAR* Section, const TCHAR* Expected, const TCHAR* Filename=NULL )
+{
+	TCHAR Values[1024];
+	if( !GConfig->GetSection( Section, Values, ARRAY_COUNT(Values), Filename ) )
+		return 0;
+	for( TCHAR* Entry=Values; *Entry; Entry+=appStrlen(Entry)+1 )
+		if( appStricmp( Entry, Expected ) == 0 )
+			return 1;
+	return 0;
+}
+
+static const TCHAR* RunWiiDrvSelfTests( FFileManagerWii& FileManager )
+{
+	if( !WiiDrvDataRoot() || !strstr( appBaseDir(), "System/" ) )
+		return TEXT("mount, root, or appBaseDir");
+	if( !FileManager.SetDefaultDirectory( appBaseDir() ) )
+		return TEXT("System directory");
+	FILE* CaseFile = fopen( "cORE.U", "rb" );
+	if( !CaseFile )
+		return TEXT("case-insensitive open");
+	fclose( CaseFile );
+	TArray<FString> PackageFiles = FileManager.FindFiles( TEXT("*.U"), 1, 0 );
+	TArray<FString> LiteralFiles = FileManager.FindFiles( TEXT("cORE.U"), 1, 0 );
+	if( !WiiTestHasName(PackageFiles,TEXT("Core.u")) || !WiiTestHasName(LiteralFiles,TEXT("Core.u")) )
+		return TEXT("case-insensitive FindFiles");
+
+	const TCHAR* TestTree = TEXT("./utw11-driver-test/one/two/leaf");
+	FileManager.DeleteDirectory( TEXT("./utw11-driver-test"), 0, 1 );
+	if( !FileManager.MakeDirectory( TestTree, 1 ) || !FileManager.MakeDirectory( TestTree, 0 ) )
+		return TEXT("MakeDirectory tree");
+	TArray<FString> Directories = FileManager.FindFiles( TEXT("./utw11-driver-test/one/two/*"), 0, 1 );
+	TArray<FString> FilesOnly = FileManager.FindFiles( TEXT("./utw11-driver-test/one/two/*"), 1, 0 );
+	TArray<FString> DirectoriesAsFiles = FileManager.FindFiles( TEXT("./utw11-driver-test/one/two/leaf"), 1, 0 );
+	TArray<FString> FilesAsDirectories = FileManager.FindFiles( TEXT("./utw11-driver-test/one/two/leaf"), 0, 1 );
+	if( !WiiTestHasName(Directories,TEXT("leaf")) || FilesOnly.Num()!=0 ||
+		DirectoriesAsFiles.Num()!=0 || !WiiTestHasName(FilesAsDirectories,TEXT("leaf")) ||
+		WiiTestHasDotEntry(Directories) || WiiTestHasDotEntry(FilesOnly) )
+		return TEXT("FindFiles file and directory flags");
+
+	FArchive* Writer = FileManager.CreateFileWriter( TEXT("./utw11-driver-test/one/two/leaf/source.tmp"), 0, GError );
+	if( !Writer )
+		return TEXT("create test file");
+	Writer->Serialize( (void*)"one", 3 );
+	Writer->Close();
+	delete Writer;
+	Writer = FileManager.CreateFileWriter( TEXT("./utw11-driver-test/one/two/leaf/source.tmp"), FILEWRITE_Append, GError );
+	if( !Writer )
+		return TEXT("append test file");
+	Writer->Serialize( (void*)"-two", 4 );
+	Writer->Close();
+	delete Writer;
+	FArchive* Reader = FileManager.CreateFileReader( TEXT("./utw11-driver-test/one/two/leaf/source.tmp"), 0, GError );
+	char Contents[8] = { 0 };
+	if( !Reader )
+		return TEXT("read test file");
+	Reader->Serialize( Contents, 7 );
+	Reader->Close();
+	delete Reader;
+	if( strcmp( Contents, "one-two" ) != 0 )
+		return TEXT("write, append, read-back");
+	Writer = FileManager.CreateFileWriter( TEXT("./utw11-driver-test/one/two/leaf/suffix.U.bak"), 0, GError );
+	if( !Writer )
+		return TEXT("create wildcard test file");
+	Writer->Close();
+	delete Writer;
+	TArray<FString> SuffixFiles = FileManager.FindFiles( TEXT("./utw11-driver-test/one/two/leaf/*.U"), 1, 0 );
+	if( WiiTestHasName(SuffixFiles,TEXT("suffix.U.bak")) )
+		return TEXT("FindFiles suffix match");
+	if( !FileManager.Move( TEXT("./utw11-driver-test/one/two/leaf/moved.tmp"), TEXT("./utw11-driver-test/one/two/leaf/source.tmp"), 1, 0, 0 ) ||
+		FileManager.FileSize(TEXT("./utw11-driver-test/one/two/leaf/source.tmp"))>=0 ||
+		FileManager.FileSize(TEXT("./utw11-driver-test/one/two/leaf/moved.tmp"))!=7 )
+		return TEXT("Move test file");
+	if( !FileManager.Delete( TEXT("./utw11-driver-test/one/two/leaf/moved.tmp"), 1, 0 ) ||
+		!FileManager.Delete( TEXT("./utw11-driver-test/one/two/leaf/suffix.U.bak"), 1, 0 ) ||
+		!FileManager.DeleteDirectory( TEXT("./utw11-driver-test"), 1, 1 ) )
+		return TEXT("delete test tree");
+
+	DOUBLE LastSeconds = appSeconds();
+	DOUBLE StartSeconds = LastSeconds;
+	DOUBLE WallStart = WiiTestWallSeconds();
+	while( appSeconds() - StartSeconds < 2.0 )
+	{
+		DOUBLE Now = appSeconds();
+		if( Now < LastSeconds )
+			return TEXT("appSeconds monotonic");
+		LastSeconds = Now;
+		usleep( 10000 );
+	}
+	DOUBLE AppElapsed = appSeconds() - StartSeconds;
+	DOUBLE WallElapsed = WiiTestWallSeconds() - WallStart;
+	if( WallElapsed <= 0.0 || Abs(AppElapsed-WallElapsed)/WallElapsed > 0.05 )
+		return TEXT("appSeconds versus gettimeofday");
+	DWORD BeforeWrap = 0xfffffff0U;
+	DWORD AfterWrap = 0x00000010U;
+	if( AfterWrap - BeforeWrap != 32U )
+		return TEXT("32-bit cycle wrap arithmetic");
+	DWORD CycleStart = appCycles();
+	DOUBLE SecondsStart = appSeconds();
+	appSleep( 0.25f );
+	DWORD CycleDelta = appCycles() - CycleStart;
+	DOUBLE SecondsDelta = appSeconds() - SecondsStart;
+	DOUBLE CycleSeconds = (DOUBLE)CycleDelta * GSecondsPerCycle;
+	if( SecondsDelta <= 0.0 || Abs(CycleSeconds-SecondsDelta)/SecondsDelta > 0.01 )
+		return TEXT("appCycles time base rate");
+	DOUBLE TimebaseWrapSeconds = 4294967296.0 * GSecondsPerCycle;
+	DOUBLE AbsoluteSeconds = appSeconds();
+	DOUBLE WrappedSeconds = AbsoluteSeconds - (DOUBLE)(u64)(AbsoluteSeconds/TimebaseWrapSeconds) * TimebaseWrapSeconds;
+	DOUBLE LowCycleSeconds = (DOUBLE)appCycles() * GSecondsPerCycle;
+	if( Abs(LowCycleSeconds-WrappedSeconds) > TimebaseWrapSeconds*0.01 )
+		return TEXT("appCycles absolute time agreement");
+	DOUBLE SleepStart = appSeconds();
+	appSleep( 0.0f );
+	appSleep( -1.0f );
+	if( appSeconds()-SleepStart > 0.5 )
+		return TEXT("appSleep zero and negative");
+	SleepStart = appSeconds();
+	appSleep( 0.25f );
+	if( appSeconds()-SleepStart < 0.20 || appSeconds()-SleepStart > 0.50 )
+		return TEXT("appSleep duration");
+
+	WiiTestPthreadCount = 0;
+	pthread_t Thread;
+	if( pthread_create(&Thread,NULL,WiiTestPthreadEntry,NULL) || pthread_join(Thread,NULL) || WiiTestPthreadCount!=1 )
+		return TEXT("pthread create, join, or mutex");
+	pthread_attr_t Attributes;
+	pthread_attr_init( &Attributes );
+	pthread_attr_setdetachstate( &Attributes, PTHREAD_CREATE_DETACHED );
+	WiiTestDetachedDone = 0;
+	if( pthread_create(&Thread,&Attributes,WiiTestPthreadEntry,(void*)1) )
+		return TEXT("pthread detached create");
+	pthread_attr_destroy( &Attributes );
+	DOUBLE ThreadTimeout = appSeconds() + 3.0;
+	while( !WiiTestDetachedDone && appSeconds()<ThreadTimeout )
+		appSleep( 0.01f );
+	if( !WiiTestDetachedDone || WiiTestPthreadCount!=2 )
+		return TEXT("pthread detached thread");
+	pthread_mutex_destroy( &WiiTestPthreadMutex );
+
+	LWP_MutexInit( &WiiTestLwpMutex, false );
+	LWP_CondInit( &WiiTestLwpCondition );
+	WiiTestLwpReady = 0;
+	void* LwpStack = memalign( 32, 64 * 1024 );
+	if( !LwpStack )
+		return TEXT("LWP thread stack allocation");
+	lwp_t LwpThread;
+	if( LWP_CreateThread(&LwpThread,WiiTestLwpEntry,NULL,LwpStack,64*1024,64) )
+		return TEXT("LWP thread create");
+	LWP_MutexLock( WiiTestLwpMutex );
+	while( !WiiTestLwpReady )
+		LWP_CondWait( WiiTestLwpCondition, WiiTestLwpMutex );
+	LWP_MutexUnlock( WiiTestLwpMutex );
+	LWP_JoinThread( LwpThread, NULL );
+	free( LwpStack );
+	if( !WiiTestLwpReady )
+		return TEXT("LWP mutex and condition");
+
+	INT CacheSize = 0;
+	TCHAR UserName[256];
+	if( !GConfig || !GConfig->GetInt(TEXT("Engine.GameEngine"),TEXT("CacheSizeMegs"),CacheSize) || CacheSize!=4 ||
+		!WiiTestConfigSectionHas(TEXT("Core.System"),TEXT("Paths=../System/*.u")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("GameRenderDevice"),TEXT("None")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("AudioDevice"),TEXT("None")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("ViewportManager"),TEXT("None")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("NetworkDevice"),TEXT("IpDrv.TcpNetDriver")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("Console"),TEXT("UTMenu.UTConsole")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("GameEngine"),TEXT("Engine.GameEngine")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("Render"),TEXT("Render.Render")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("Input"),TEXT("Engine.Input")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("Canvas"),TEXT("Engine.Canvas")) ||
+		!GConfig->GetString(TEXT("DefaultPlayer"),TEXT("Name"),UserName,ARRAY_COUNT(UserName),TEXT("User")) ||
+		appStricmp(UserName,TEXT("Player"))!=0 )
+		return TEXT("Wii UnrealTournament.ini and User.ini values");
+	TCHAR InputSection[256];
+	if( !GConfig->GetSection(TEXT("Engine.Input"),InputSection,ARRAY_COUNT(InputSection),TEXT("User")) )
+		return TEXT("User.ini Engine.Input section");
+
+	GIsRequestingExit = 0;
+	WiiDrvClearLatchesForTest();
+	WiiDrvLatchHome();
+	WiiDrvPump();
+	if( !GIsRequestingExit )
+		return TEXT("HOME latch and main-loop pump");
+	GIsRequestingExit = 0;
+	WiiDrvClearLatchesForTest();
+	WiiDrvLatchReset();
+	WiiDrvPump();
+	if( !GIsRequestingExit )
+		return TEXT("reset latch and main-loop pump");
+	GIsRequestingExit = 0;
+	WiiDrvClearLatchesForTest();
+	WiiDrvLatchPower();
+	WiiDrvPump();
+	if( !GIsRequestingExit )
+		return TEXT("power latch and main-loop pump");
+	GIsRequestingExit = 0;
+	WiiDrvClearLatchesForTest();
+	return NULL;
+}
+#endif
+
 extern "C" { TCHAR GPackageUT99Wii[64] = TEXT("UT99Wii"); }
 
-int main()
+int main( int Argc, char** Argv )
 {
 	appWiiStackPaint();
 	if( !appWiiMemInit() )
@@ -198,7 +490,39 @@ int main()
 	if (rmode->viTVMode & VI_NON_INTERLACE)
 		VIDEO_WaitVSync();
 
-#ifdef UT99WII_MEM_TEST
+#ifdef UT99WII_DRV_TEST
+	SYS_STDIO_Report( true );
+	UBOOL HasDataRoot = WiiDrvInit( Argc, Argv );
+	appStrcpy( GModule, TEXT("UT99Wii") );
+	GIsStarted = GIsGuarded = 1;
+	const TCHAR* Failure = NULL;
+	FFileManagerWii FileManager;
+	FOutputDeviceAnsiError Error;
+	FFeedbackContextAnsi Warn;
+	try
+	{
+		if( !HasDataRoot )
+			Failure = TEXT("mount and data root");
+		else if( !SetWiiLogFilename() )
+			Failure = TEXT("log filename bounds");
+		else
+		{
+			appInit( TEXT("UT99Wii"), TEXT("INI=UnrealTournament.ini USERINI=User.ini"),
+				&appWiiMalloc(), WiiEngineLog(), &Error, &Warn, &FileManager, FConfigCacheIni::Factory, 0 );
+			Failure = RunWiiDrvSelfTests( FileManager );
+		}
+	}
+	catch( ... )
+	{
+		Failure = TEXT("unexpected exception");
+		printf( "UTW_DRV_TEST exception: %s\n", GErrorHist );
+	}
+	if( Failure )
+		printf( "UTW_DRV_TEST FAIL: %s\n", appToAnsi(Failure) );
+	else
+		printf( "UTW_DRV_TEST PASS\n" );
+	WiiDrvShutdown( &WiiLogFile );
+#elif defined(UT99WII_MEM_TEST)
 	RunMemoryBudgetTest();
 	while( 1 )
 		VIDEO_WaitVSync();
@@ -206,23 +530,44 @@ int main()
 	RunEndianDump();
 	while( 1 )
 		VIDEO_WaitVSync();
-#endif
-
+#else
 	FOutputDeviceStdout BootLog;
+	FFileManagerWii FileManager;
+	FOutputDeviceAnsiError Error;
+	FFeedbackContextAnsi Warn;
 	appWiiMemLog( BootLog, TEXT("Boot") );
-
-	WPAD_Init();
-	PAD_Init();
-
-	printf("UT99Wii\nEngine version: %d\nPress HOME to exit\n", ENGINE_VERSION);
-
-	for (;;)
+	UBOOL HasDataRoot = WiiDrvInit( Argc, Argv );
+	if( HasDataRoot )
 	{
-		WPAD_ScanPads();
-		PAD_ScanPads();
-		if ((WPAD_ButtonsDown(WPAD_CHAN_0) & WPAD_BUTTON_HOME) ||
-			(PAD_ButtonsDown(0) & PAD_BUTTON_START))
-			exit(0);
+		appStrcpy( GModule, TEXT("UT99Wii") );
+		GIsStarted = GIsGuarded = 1;
+		try
+		{
+			if( !SetWiiLogFilename() )
+				printf( "UT99Wii: log path exceeds the Wii path limit\n" );
+			else
+				appInit( TEXT("UT99Wii"), TEXT("INI=UnrealTournament.ini USERINI=User.ini"),
+					&appWiiMalloc(), WiiEngineLog(), &Error, &Warn, &FileManager, FConfigCacheIni::Factory, 0 );
+			if( GConfig )
+				debugf( NAME_Init, TEXT("Wii data root: %s"), appFromAnsi(WiiDrvDataRoot()) );
+		}
+		catch( ... )
+		{
+			GIsCriticalError = 1;
+			printf( "UT99Wii: start failed: %s\n", GErrorHist );
+		}
+	}
+	printf( "UT99Wii\nEngine version: %d\n", ENGINE_VERSION );
+	if( HasDataRoot )
+		printf( "Data: %s\n", WiiDrvDataRoot() );
+	else
+		printf( "Data root missing. Copy System/Core.u to sd:/apps/ut99wii/ or usb:/apps/ut99wii/.\n" );
+	printf( "Press HOME to exit\n" );
+	while( !GIsRequestingExit )
+	{
+		WiiDrvPump();
 		VIDEO_WaitVSync();
 	}
+	WiiDrvShutdown( &WiiLogFile );
+#endif
 }

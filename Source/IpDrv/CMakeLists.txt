@@ -23,7 +23,7 @@ target_include_directories(${PROJECT_NAME}
 
 target_link_libraries(${PROJECT_NAME} Engine Core)
 
-if(TARGET_IS_DREAMCAST)
+if(TARGET_IS_DREAMCAST OR PLATFORM_WII)
   target_link_libraries(${PROJECT_NAME} pthread)
 endif()
 

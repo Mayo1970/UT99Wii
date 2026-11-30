@@ -1,0 +1,234 @@
+#include "WiiDrv.h"
+#include "FOutputDeviceFile.h"
+
+#include <fat.h>
+#include <ogc/disc_io.h>
+#include <ogc/system.h>
+#include <ogc/usbstorage.h>
+#include <sdcard/wiisd_io.h>
+#include <wiiuse/wpad.h>
+#include <ogc/pad.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+IMPLEMENT_PACKAGE(WiiDrv);
+
+static volatile UBOOL GPowerLatched = 0;
+static volatile UBOOL GResetLatched = 0;
+static volatile UBOOL GHomeLatched = 0;
+static UBOOL GSDMounted = 0;
+static UBOOL GUSBMounted = 0;
+static UBOOL GUSBTried = 0;
+static char GDataRoot[1024] = "";
+
+void WiiDrvLatchPower()
+{
+	GPowerLatched = 1;
+}
+
+void WiiDrvLatchReset()
+{
+	GResetLatched = 1;
+}
+
+void WiiDrvLatchHome()
+{
+	GHomeLatched = 1;
+}
+
+#ifdef UT99WII_DRV_TEST
+void WiiDrvClearLatchesForTest()
+{
+	GPowerLatched = GResetLatched = GHomeLatched = 0;
+}
+#endif
+
+static void PowerCallback()
+{
+	WiiDrvLatchPower();
+}
+
+static void ResetCallback( u32 Irq, void* Context )
+{
+	WiiDrvLatchReset();
+}
+
+static void WPADPowerCallback( s32 Channel )
+{
+	(void)Channel;
+	WiiDrvLatchPower();
+}
+
+static UBOOL MountDevice( const char* Name, const DISC_INTERFACE* Interface, INT Attempts )
+{
+	for( INT Attempt=0; Attempt<Attempts && !GPowerLatched && !GResetLatched; ++Attempt )
+	{
+		if( Attempt )
+			usleep( 150000 );
+		if( dvmProbeMountDiscIface( Name, Interface, 4, 64 ) )
+			return 1;
+	}
+	return 0;
+}
+
+static UBOOL MountSD()
+{
+	if( !GSDMounted )
+		GSDMounted = MountDevice( "sd", &__io_wiisd, 1 );
+	return GSDMounted;
+}
+
+static UBOOL MountUSB()
+{
+	if( !GUSBMounted && !GUSBTried )
+	{
+		// USB drives can take a few seconds to spin up: about 3 s of retries.
+		GUSBTried = 1;
+		GUSBMounted = MountDevice( "usb", &__io_usbstorage, 20 );
+	}
+	return GUSBMounted;
+}
+
+static UBOOL IsDataRoot( const char* Root )
+{
+	char CorePath[1100];
+	struct stat Info;
+	int Written = snprintf( CorePath, sizeof(CorePath), "%sSystem/Core.u", Root );
+	return Written >= 0 && (size_t)Written < sizeof(CorePath) && stat( CorePath, &Info ) == 0 && !S_ISDIR(Info.st_mode);
+}
+
+static UBOOL GetDolDirectory( INT Argc, char** Argv, char* Root, size_t RootSize )
+{
+	if( Argc <= 0 || !Argv || !Argv[0] )
+		return 0;
+	const char* Arg = Argv[0];
+	if( strncasecmp( Arg, "sd:/", 4 ) && strncasecmp( Arg, "usb:/", 5 ) )
+		return 0;
+	size_t Length = strlen( Arg );
+	if( Length >= RootSize )
+		return 0;
+	memcpy( Root, Arg, Length + 1 );
+	char* Slash = strrchr( Root, '/' );
+	if( !Slash || Slash < Root + 3 )
+		return 0;
+	Slash[1] = 0;
+	return 1;
+}
+
+static UBOOL SelectRoot( const char* Candidate )
+{
+	char SystemDirectory[1024];
+	int Written = snprintf( SystemDirectory, sizeof(SystemDirectory), "%sSystem/", Candidate );
+	if( Written < 0 || (size_t)Written >= sizeof(SystemDirectory) || !IsDataRoot(Candidate) )
+		return 0;
+	if( !appSetBaseDir( SystemDirectory ) )
+		return 0;
+	size_t RootLength = strlen( Candidate );
+	if( RootLength >= sizeof(GDataRoot) )
+		return 0;
+	memcpy( GDataRoot, Candidate, RootLength + 1 );
+	printf( "UT99Wii data root: %s\n", GDataRoot );
+	return 1;
+}
+
+// Also the forced exit: the engine state can be broken, so nothing is flushed here.
+static void ReturnToLoader()
+{
+	WiiDrvUnmount();
+	WPAD_Shutdown();
+	printf( "UT99Wii: exit\n" );
+	if( GPowerLatched )
+		SYS_ResetSystem( SYS_POWEROFF, 0, 0 );
+	exit( 0 );
+}
+
+UBOOL WiiDrvInit( INT Argc, char** Argv )
+{
+	guard(WiiDrvInit);
+	SYS_SetPowerCallback( PowerCallback );
+	SYS_SetResetCallback( ResetCallback );
+	GWiiForceExit = ReturnToLoader;
+	WPAD_Init();
+	PAD_Init();
+	WPAD_SetPowerButtonCallback( WPADPowerCallback );
+
+	char DolRoot[1024];
+	UBOOL HasDolRoot = GetDolDirectory( Argc, Argv, DolRoot, sizeof(DolRoot) );
+	UBOOL DolOnUSB = HasDolRoot && !strncasecmp( DolRoot, "usb:/", 5 );
+	MountSD();
+	if( DolOnUSB )
+		MountUSB();
+
+	if( HasDolRoot && !strncasecmp( DolRoot, "sd:/", 4 ) && GSDMounted && SelectRoot(DolRoot) )
+		return 1;
+	if( HasDolRoot && DolOnUSB && GUSBMounted && SelectRoot(DolRoot) )
+		return 1;
+	if( GSDMounted && SelectRoot("sd:/apps/ut99wii/") )
+		return 1;
+	if( !GUSBMounted && !MountUSB() )
+	{
+		printf( "UT99Wii: no data root found; expected System/Core.u\n" );
+		return 0;
+	}
+	if( SelectRoot("usb:/apps/ut99wii/") )
+		return 1;
+	printf( "UT99Wii: no data root found; expected System/Core.u\n" );
+	return 0;
+	unguard;
+}
+
+const char* WiiDrvDataRoot()
+{
+	return GDataRoot[0] ? GDataRoot : NULL;
+}
+
+void WiiDrvPump()
+{
+	WPAD_ScanPads();
+	PAD_ScanPads();
+	for( s32 Channel=0; Channel<4; ++Channel )
+		if( WPAD_ButtonsDown(Channel) & (WPAD_BUTTON_HOME|WPAD_CLASSIC_BUTTON_HOME) )
+			WiiDrvLatchHome();
+	for( s32 Channel=0; Channel<4; ++Channel )
+	{
+		u32 Buttons = PAD_ButtonsHeld(Channel);
+		if( (Buttons & (PAD_BUTTON_START|PAD_TRIGGER_Z)) == (PAD_BUTTON_START|PAD_TRIGGER_Z) )
+			WiiDrvLatchHome();
+	}
+	if( GPowerLatched || GResetLatched || GHomeLatched )
+		GIsRequestingExit = 1;
+}
+
+void WiiDrvUnmount()
+{
+	if( GUSBMounted )
+		fatUnmount( "usb:" );
+	if( GSDMounted )
+		fatUnmount( "sd:" );
+	GUSBMounted = GSDMounted = 0;
+}
+
+void WiiDrvShutdown( FOutputDeviceFile* LogFile )
+{
+	if( GConfig )
+	{
+		if( !GIsCriticalError )
+			appPreExit();
+		GIsGuarded = 0;
+		// appExit also writes the changed inis.
+		appExit();
+#ifdef UT99WII_DRV_TEST
+		GMalloc->HeapCheck();
+#endif
+	}
+	if( LogFile && LogFile->LogAr )
+	{
+		delete LogFile->LogAr;
+		LogFile->LogAr = NULL;
+	}
+	ReturnToLoader();
+}

@@ -18,6 +18,8 @@
 #include <dirent.h>
 #elif defined(PLATFORM_WII)
 // Wii uses the POSIX headers provided by newlib and libogc below.
+#include <ogc/lwp.h>
+#include <ogc/lwp_watchdog.h>
 #else
 #error "Unsupported platform."
 #endif
@@ -29,6 +31,11 @@
 #include <ctype.h>
 #include <float.h>
 #include <time.h>
+
+#if defined(PLATFORM_WII)
+// libogc reports TB_TIMER_CLOCK in kHz.
+static const double WiiTimebaseSecondsPerTick = 1.0 / ((double)TB_TIMER_CLOCK * 1000.0);
+#endif
 
 // System includes.
 #include <unistd.h>
@@ -53,6 +60,11 @@ ANSICHAR GModule[32];
 
 // Environment
 extern char **environ;
+
+#ifdef PLATFORM_WII
+static char GWiiBaseDir[1024]="";
+CORE_API void (*GWiiForceExit)()=NULL;
+#endif
 
 /*-----------------------------------------------------------------------------
 	USystem.
@@ -135,7 +147,7 @@ UBOOL USystem::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 			appRequestExit( 0 );
 		}
 #elif defined(PLATFORM_WII)
-		// TODO(UTW-11): implement process launching through the Wii platform layer.
+		debugf( TEXT("RELAUNCH not supported on Wii") );
 #endif
 		return 1;
 	}
@@ -185,6 +197,11 @@ CORE_API void appRequestExit( UBOOL Force )
 {
 	guard(appForceExit);
 	debugf( TEXT("appRequestExit(%i)"), Force );
+#if defined(PLATFORM_WII)
+	// Callers of a forced exit expect no return, so WiiDrv installs the way back to HBC.
+	if( Force && GWiiForceExit )
+		GWiiForceExit();
+#endif
 	if( Force )
 	{
 		// Force immediate exit. Dangerous because config code isn't flushed, etc.
@@ -387,7 +404,7 @@ void appCreateProc( const TCHAR* URL, const TCHAR* Parms )
 
 	unguard;
 #elif defined(PLATFORM_WII)
-	// TODO(UTW-11): implement process launching through the Wii platform layer.
+	debugf( TEXT("appCreateProc not supported on Wii: %s %s"), URL, Parms );
 #endif
 }
 
@@ -437,6 +454,9 @@ CORE_API DWORD appGetTime( const TCHAR* Filename )
 //
 CORE_API DOUBLE appSecondsSlow()
 {
+#if defined(PLATFORM_WII)
+	return (DOUBLE)gettime() * WiiTimebaseSecondsPerTick;
+#else
 	static DOUBLE InitialTime = 0.0;
 	static DOUBLE TimeCounter = 0.0;
 	DOUBLE NewTime;
@@ -454,6 +474,7 @@ CORE_API DOUBLE appSecondsSlow()
 	InitialTime = NewTime;
 
 	return TimeCounter;
+#endif
 }
 
 #if !DEFINED_appCycles
@@ -494,8 +515,16 @@ CORE_API void appSleep( FLOAT Seconds )
 {
 	guard(appSleep);
 
+#if defined(PLATFORM_WII)
+	// Negated test so that NaN yields too; one-second chunks keep usleep in range.
+	if( !(Seconds > 0.0f) )
+		LWP_YieldThread();
+	else for( DOUBLE Remaining=(DOUBLE)Seconds*1000000.0; Remaining>=1.0; Remaining-=1000000.0 )
+		usleep( (useconds_t)Min<DOUBLE>( Remaining, 1000000.0 ) );
+#else
 	INT SleepTime = (INT) (Seconds * 1000000);
 	usleep( SleepTime );
+#endif
 
 	unguard;
 }
@@ -622,6 +651,10 @@ CORE_API FString appClipboardPaste()
 CORE_API const char* appBaseDir()
 {
 	static char BaseDir[1024]="";
+#if defined(PLATFORM_WII)
+	if( GWiiBaseDir[0] )
+		return GWiiBaseDir;
+#endif
 
 	if( !BaseDir[0] )
 	{
@@ -658,6 +691,15 @@ CORE_API const char* appBaseDir()
 
 	return BaseDir;
 }
+#if defined(PLATFORM_WII)
+CORE_API UBOOL appSetBaseDir( const char* InBaseDir )
+{
+	if( !InBaseDir || strlen(InBaseDir)>=sizeof(GWiiBaseDir) )
+		return 0;
+	strcpy( GWiiBaseDir, InBaseDir );
+	return 1;
+}
+#endif
 // Get computer name.
 CORE_API const TCHAR* appComputerName()
 {
@@ -687,7 +729,13 @@ CORE_API const TCHAR* appUserName()
 	guard(appUserName);
 	static TCHAR Result[256]="";
 	if( !Result[0] )
+	{
+#if defined(PLATFORM_WII)
+		appStrcpy( Result, TEXT("Wii") );
+#else
 		appStrncpy( Result, getlogin(), sizeof(Result) );
+#endif
+	}
 	return Result;
 	unguard;
 }
@@ -753,7 +801,8 @@ void appPlatformInit()
 	GProcessorCount = SDL_GetCPUCount();
 #elif defined(PLATFORM_WII)
 	debugf( NAME_Init, "Detected: Nintendo Wii / libogc" );
-	GSecondsPerCycle = 1.0 / 1000000.0;
+	GSecondsPerCycle = WiiTimebaseSecondsPerTick;
+	debugf( NAME_Init, TEXT("CPU Timer Freq=%f Hz"), 1.0 / GSecondsPerCycle );
 	GPageSize = 4096;
 	GProcessorCount = 1;
 #endif // PLATFORM_
@@ -845,9 +894,7 @@ CORE_API DOUBLE appSeconds()
 #elif defined(PLATFORM_DREAMCAST)
 	return (DOUBLE)timer_us_gettime64() * GSecondsPerCycle;
 #elif defined(PLATFORM_WII)
-	struct timeval Time;
-	gettimeofday( &Time, NULL );
-	return (DOUBLE)Time.tv_sec + (DOUBLE)Time.tv_usec / 1000000.0;
+	return appSecondsSlow();
 #else
 	return 0;
 #endif
@@ -864,9 +911,7 @@ CORE_API DWORD appCycles()
 #elif defined(PLATFORM_DREAMCAST)
 	return (DOUBLE)timer_us_gettime64();
 #elif defined(PLATFORM_WII)
-	struct timeval Time;
-	gettimeofday( &Time, NULL );
-	return (DWORD)(Time.tv_sec * 1000000ULL + Time.tv_usec);
+	return (DWORD)gettime();
 #else
 	return 0;
 #endif

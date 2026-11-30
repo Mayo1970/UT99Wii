@@ -14,10 +14,18 @@ if(UT99WII_MEM_TEST)
   target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_MEM_TEST)
 endif()
 
+if(UT99WII_DRV_TEST)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_DRV_TEST)
+endif()
+
+if(UT99WII_LOG_FILE)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_LOG_FILE)
+endif()
+
 set(LINK_PACKAGES ${INSTALL_TARGETS})
 target_link_libraries(${PROJECT_NAME} PRIVATE
   -Wl,--whole-archive ${LINK_PACKAGES} -Wl,--no-whole-archive
-  fat wiiuse bte ogc m
+  fat wiiuse bte ogc m pthread
 )
 
 find_program(WII_ELF2DOL elf2dol HINTS "${DEVKITPRO}/tools/bin")

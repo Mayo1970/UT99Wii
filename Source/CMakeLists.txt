@@ -22,6 +22,7 @@ option(BUILD_ENDIANDUMP "Build the host package endian dump tool (UTW-8 test)" O
 option(UT99WII_ENDIAN_DUMP "Build the Wii package endian dump mode" OFF)
 option(UT99WII_MEM_TEST "Build the Wii memory budget test mode" OFF)
 option(UT99WII_DRV_TEST "Build the Wii driver self-test mode" OFF)
+option(UT99WII_SMOKE_TEST "Build the Wii headless gameplay smoke mode" OFF)
 option(UT99WII_LOG_FILE "Write Wii logs to System/ut99wii.log" OFF)
 option(BUILD_NOPENGLDRV "Build NOpenGLDrv" OFF)
 option(BUILD_NOPENGLESDRV "Build NOpenGLESDrv (needs Thirdparty/glad_es)" ON)

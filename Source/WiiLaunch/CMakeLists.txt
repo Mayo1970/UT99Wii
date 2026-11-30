@@ -18,6 +18,10 @@ if(UT99WII_DRV_TEST)
   target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_DRV_TEST)
 endif()
 
+if(UT99WII_SMOKE_TEST)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_SMOKE_TEST)
+endif()
+
 if(UT99WII_LOG_FILE)
   target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_LOG_FILE)
 endif()

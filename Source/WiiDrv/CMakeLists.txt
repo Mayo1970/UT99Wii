@@ -1,13 +1,13 @@
 project(WiiDrv CXX)
 
-add_library(${PROJECT_NAME} ${LIB_TYPE} Src/WiiSystem.cpp)
+add_library(${PROJECT_NAME} ${LIB_TYPE} Src/WiiSystem.cpp Src/WiiNullDrivers.cpp)
 
 target_include_directories(${PROJECT_NAME}
   PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/Inc
 )
 
-target_link_libraries(${PROJECT_NAME} Core)
+target_link_libraries(${PROJECT_NAME} Engine Core)
 target_compile_definitions(${PROJECT_NAME} PRIVATE WIIDRV_EXPORTS UPACKAGE_NAME=${PROJECT_NAME})
 
 if(UT99WII_DRV_TEST)

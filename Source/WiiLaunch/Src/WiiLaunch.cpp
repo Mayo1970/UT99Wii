@@ -13,9 +13,7 @@
 #include "FConfigCacheIni.h"
 #include "FOutputDeviceAnsiError.h"
 #include "FFeedbackContextAnsi.h"
-#if defined(UT99WII_ENDIAN_DUMP) || defined(UT99WII_MEM_TEST) || defined(UT99WII_DRV_TEST)
 #include "Engine.h"
-#endif
 #if defined(UT99WII_ENDIAN_DUMP) || defined(UT99WII_MEM_TEST)
 #include <fat.h>
 #endif
@@ -425,9 +423,12 @@ static const TCHAR* RunWiiDrvSelfTests( FFileManagerWii& FileManager )
 	TCHAR UserName[256];
 	if( !GConfig || !GConfig->GetInt(TEXT("Engine.GameEngine"),TEXT("CacheSizeMegs"),CacheSize) || CacheSize!=4 ||
 		!WiiTestConfigSectionHas(TEXT("Core.System"),TEXT("Paths=../System/*.u")) ||
-		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("GameRenderDevice"),TEXT("None")) ||
-		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("AudioDevice"),TEXT("None")) ||
-		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("ViewportManager"),TEXT("None")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("GameRenderDevice"),TEXT("WiiDrv.NullRenderDevice")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("WindowedRenderDevice"),TEXT("WiiDrv.NullRenderDevice")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("RenderDevice"),TEXT("WiiDrv.NullRenderDevice")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("AudioDevice"),TEXT("WiiDrv.NullAudioSubsystem")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("ViewportManager"),TEXT("WiiDrv.WiiClient")) ||
+		!WiiTestConfigEquals(TEXT("Engine.GameEngine"),TEXT("UseSound"),TEXT("True")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("NetworkDevice"),TEXT("IpDrv.TcpNetDriver")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("Console"),TEXT("UTMenu.UTConsole")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("GameEngine"),TEXT("Engine.GameEngine")) ||
@@ -462,6 +463,218 @@ static const TCHAR* RunWiiDrvSelfTests( FFileManagerWii& FileManager )
 	GIsRequestingExit = 0;
 	WiiDrvClearLatchesForTest();
 	return NULL;
+}
+#endif
+
+#if !defined(UT99WII_DRV_TEST) && !defined(UT99WII_MEM_TEST) && !defined(UT99WII_ENDIAN_DUMP)
+static UEngine* InitWiiEngine()
+{
+	guard(InitWiiEngine);
+	DOUBLE LoadTime = appSeconds();
+	GExec = NULL;
+
+	INT FirstRun = 0;
+	if( FirstRun < ENGINE_VERSION )
+		FirstRun = ENGINE_VERSION;
+	GConfig->SetInt( TEXT("FirstRun"), TEXT("FirstRun"), FirstRun );
+
+	UClass* EngineClass = UObject::StaticLoadClass(
+		UGameEngine::StaticClass(), NULL, TEXT("ini:Engine.Engine.GameEngine"), NULL, LOAD_NoFail, NULL );
+	UEngine* Engine = ConstructObject<UEngine>( EngineClass );
+	Engine->Init();
+	debugf( TEXT("Startup time: %f seconds."), appSeconds()-LoadTime );
+	return Engine;
+	unguard;
+}
+
+#ifdef UT99WII_SMOKE_TEST
+struct FWiiSmokeBot
+{
+	APawn* Pawn;
+	FVector LastLocation;
+	FLOAT Travelled;
+};
+
+static void WiiSmokeSetFailure( const TCHAR*& Failure, const TCHAR* Reason )
+{
+	if( !Failure )
+		Failure = Reason;
+}
+
+static void WiiSmokeObserveBots( ULevel* Level, UClass* BotClass, TArray<FWiiSmokeBot>& Samples, UBOOL& AnyBotMoved )
+{
+	if( !Level || !BotClass )
+		return;
+
+	for( INT i=0; i<Level->Actors.Num(); ++i )
+	{
+		APawn* Pawn = Cast<APawn>( Level->Actors(i) );
+		if( !Pawn || Pawn->bDeleteMe || Pawn->Health<=0 || !Pawn->IsA(BotClass) )
+			continue;
+
+		INT SampleIndex = INDEX_NONE;
+		for( INT j=0; j<Samples.Num(); ++j )
+			if( Samples(j).Pawn==Pawn )
+			{
+				SampleIndex = j;
+				break;
+			}
+
+		if( SampleIndex==INDEX_NONE )
+		{
+			FWiiSmokeBot Sample;
+			Sample.Pawn = Pawn;
+			Sample.LastLocation = Pawn->Location;
+			Sample.Travelled = 0.f;
+			Samples.AddItem( Sample );
+		}
+		else
+		{
+			// A step over 64 units is a respawn or a teleport, not walking.
+			FWiiSmokeBot& Sample = Samples(SampleIndex);
+			FLOAT Step = (Pawn->Location-Sample.LastLocation).Size();
+			if( Step<64.f )
+				Sample.Travelled += Step;
+			Sample.LastLocation = Pawn->Location;
+			if( Sample.Travelled>100.f )
+				AnyBotMoved = 1;
+		}
+	}
+}
+
+static void RunWiiSmokeChecks( UGameEngine* Engine, INT TickCount, UClass* BotClass, UBOOL AnyBotMoved )
+{
+	const TCHAR* Failure = NULL;
+	UBOOL EntryLoaded = Engine->GEntry!=NULL;
+	ULevel* GLevel = Engine->GLevel;
+	const TCHAR* MapName = GLevel && GLevel->GetOuter() ? GLevel->GetOuter()->GetName() : TEXT("None");
+	UBOOL CorrectMap = GLevel && appStricmp( MapName, TEXT("DM-Deck16][") )==0;
+	INT AliveBots = 0;
+	FLOAT GameTime = 0.f;
+	INT ComplexCalls = 0, GouraudCalls = 0, TileCalls = 0;
+	UNullRenderDevice* NullDevice = NULL;
+
+	if( GLevel && GLevel->GetLevelInfo() )
+		GameTime = GLevel->GetLevelInfo()->TimeSeconds;
+	if( Engine && Engine->Client && Engine->Client->Viewports.Num() )
+		NullDevice = Cast<UNullRenderDevice>( Engine->Client->Viewports(0)->RenDev );
+	if( NullDevice )
+		NullDevice->GetDrawCallCounts( ComplexCalls, GouraudCalls, TileCalls );
+	if( GLevel && BotClass )
+		for( INT i=0; i<GLevel->Actors.Num(); ++i )
+		{
+			APawn* Pawn = Cast<APawn>( GLevel->Actors(i) );
+			if( Pawn && !Pawn->bDeleteMe && Pawn->Health>0 && Pawn->IsA(BotClass) )
+				++AliveBots;
+		}
+
+	printf( "UTW_SMOKE entry loaded: %s\n", EntryLoaded ? "yes" : "no" );
+	printf( "UTW_SMOKE map: %s\n", appToAnsi(MapName) );
+	printf( "UTW_SMOKE ticks: %d\n", TickCount );
+	printf( "UTW_SMOKE bots alive/in level: %d\n", AliveBots );
+	printf( "UTW_SMOKE bot moved over 100 units: %s\n", AnyBotMoved ? "yes" : "no" );
+	printf( "UTW_SMOKE game time: %.3f\n", GameTime );
+	printf( "UTW_SMOKE draw calls: complex=%d gouraud=%d tile=%d\n", ComplexCalls, GouraudCalls, TileCalls );
+
+	UBOOL HeapOk = 0;
+	try
+	{
+		appWiiMalloc().HeapCheck();
+		HeapOk = 1;
+	}
+	catch( ... )
+	{
+		HeapOk = 0;
+	}
+	printf( "UTW_SMOKE heap check: %s\n", HeapOk ? "OK" : "FAIL" );
+	appWiiMemLog( *GLog, TEXT("Smoke") );
+
+	if( !EntryLoaded )
+		WiiSmokeSetFailure( Failure, TEXT("Entry not loaded") );
+	if( !CorrectMap )
+		WiiSmokeSetFailure( Failure, TEXT("wrong or missing level map") );
+	if( TickCount!=600 )
+		WiiSmokeSetFailure( Failure, TEXT("tick count was not 600") );
+	if( !BotClass )
+		WiiSmokeSetFailure( Failure, TEXT("Botpack.Bot class missing") );
+	if( AliveBots<4 )
+		WiiSmokeSetFailure( Failure, TEXT("fewer than four living bots in the level") );
+	if( !AnyBotMoved )
+		WiiSmokeSetFailure( Failure, TEXT("no bot moved more than 100 units") );
+	if( GameTime<=0.f )
+		WiiSmokeSetFailure( Failure, TEXT("game time did not advance") );
+	if( !NullDevice || ComplexCalls<=0 || GouraudCalls<=0 || TileCalls<=0 )
+		WiiSmokeSetFailure( Failure, TEXT("null renderer draw call count was zero") );
+	if( !HeapOk )
+		WiiSmokeSetFailure( Failure, TEXT("heap check failed") );
+
+	if( Failure )
+		printf( "UTW_SMOKE FAIL: %s\n", appToAnsi(Failure) );
+	else
+		printf( "UTW_SMOKE PASS\n" );
+}
+#endif
+
+static void MainLoop( UEngine* Engine )
+{
+	guard(MainLoop);
+	check(Engine);
+
+	GIsRunning = 1;
+	INT TickCount = 0;
+#ifndef UT99WII_SMOKE_TEST
+	DOUBLE OldTime = appSeconds();
+	DOUBLE SecondStartTime = OldTime;
+#else
+	UClass* BotClass = UObject::StaticLoadClass( APawn::StaticClass(), NULL, TEXT("Botpack.Bot"), NULL, LOAD_NoWarn, NULL );
+	TArray<FWiiSmokeBot> BotSamples;
+	UBOOL AnyBotMoved = 0;
+	// A standalone match starts only when the player is ready, and there is no input yet.
+	Engine->Client->Viewports(0)->Actor->bReadyToPlay = 1;
+#endif
+
+	// URender::DrawWorld swallows the exception, so a critical error must also end the loop.
+	while( GIsRunning && !GIsRequestingExit && !GIsCriticalError )
+	{
+		WiiDrvPump();
+
+#ifdef UT99WII_SMOKE_TEST
+		FLOAT DeltaTime = 1.f / 60.f;
+#else
+		DOUBLE NewTime = appSeconds();
+		FLOAT DeltaTime = NewTime - OldTime;
+#endif
+		Engine->Tick( DeltaTime );
+
+#ifdef UT99WII_SMOKE_TEST
+		WiiSmokeObserveBots( CastChecked<UGameEngine>(Engine)->GLevel, BotClass, BotSamples, AnyBotMoved );
+		if( ++TickCount>=600 )
+			GIsRequestingExit = 1;
+#else
+		OldTime = NewTime;
+		++TickCount;
+		if( OldTime > SecondStartTime + 1.0 )
+		{
+			Engine->CurrentTickRate = (FLOAT)TickCount / (OldTime-SecondStartTime);
+			SecondStartTime = OldTime;
+			TickCount = 0;
+		}
+		FLOAT MaxTickRate = Engine->GetMaxTickRate();
+		if( MaxTickRate>0.f )
+		{
+			FLOAT Delta = (1.f/MaxTickRate) - (appSeconds()-OldTime);
+			appSleep( Max(0.f,Delta) );
+		}
+#endif
+	}
+
+	GIsRunning = 0;
+	if( GIsCriticalError )
+		printf( "GErrorHist: %s\n", GErrorHist );
+#ifdef UT99WII_SMOKE_TEST
+	RunWiiSmokeChecks( CastChecked<UGameEngine>(Engine), TickCount, BotClass, AnyBotMoved );
+#endif
+	unguard;
 }
 #endif
 
@@ -536,37 +749,71 @@ int main( int Argc, char** Argv )
 	FOutputDeviceAnsiError Error;
 	FFeedbackContextAnsi Warn;
 	appWiiMemLog( BootLog, TEXT("Boot") );
+#ifdef UT99WII_SMOKE_TEST
+	// Headless Dolphin has no screen, so send the engine log to its OSReport UART.
+	SYS_STDIO_Report( true );
+#endif
 	UBOOL HasDataRoot = WiiDrvInit( Argc, Argv );
-	if( HasDataRoot )
+	if( !HasDataRoot )
 	{
-		appStrcpy( GModule, TEXT("UT99Wii") );
-		GIsStarted = GIsGuarded = 1;
-		try
+		printf( "Data root missing. Copy System/Core.u to sd:/apps/ut99wii/ or usb:/apps/ut99wii/.\nPress HOME to exit\n" );
+#ifdef UT99WII_SMOKE_TEST
+		printf( "UTW_SMOKE FAIL: missing data root\n" );
+		WiiDrvShutdown( &WiiLogFile );
+		return 1;
+#else
+		while( !GIsRequestingExit )
 		{
-			if( !SetWiiLogFilename() )
-				printf( "UT99Wii: log path exceeds the Wii path limit\n" );
-			else
-				appInit( TEXT("UT99Wii"), TEXT("INI=UnrealTournament.ini USERINI=User.ini"),
-					&appWiiMalloc(), WiiEngineLog(), &Error, &Warn, &FileManager, FConfigCacheIni::Factory, 0 );
-			if( GConfig )
-				debugf( NAME_Init, TEXT("Wii data root: %s"), appFromAnsi(WiiDrvDataRoot()) );
+			WiiDrvPump();
+			VIDEO_WaitVSync();
 		}
-		catch( ... )
-		{
-			GIsCriticalError = 1;
-			printf( "UT99Wii: start failed: %s\n", GErrorHist );
-		}
+		WiiDrvShutdown( &WiiLogFile );
+		return 0;
+#endif
 	}
-	printf( "UT99Wii\nEngine version: %d\n", ENGINE_VERSION );
-	if( HasDataRoot )
-		printf( "Data: %s\n", WiiDrvDataRoot() );
-	else
-		printf( "Data root missing. Copy System/Core.u to sd:/apps/ut99wii/ or usb:/apps/ut99wii/.\n" );
-	printf( "Press HOME to exit\n" );
-	while( !GIsRequestingExit )
+
+	appStrcpy( GModule, TEXT("UT99Wii") );
+	GIsStarted = 1;
+	GIsGuarded = 1;
+	GIsClient = 1;
+	if( !SetWiiLogFilename() )
 	{
-		WiiDrvPump();
-		VIDEO_WaitVSync();
+		printf( "UT99Wii: log path exceeds the Wii path limit\n" );
+		WiiDrvShutdown( &WiiLogFile );
+		return 1;
+	}
+
+#ifdef UT99WII_SMOKE_TEST
+	const TCHAR* CommandLine = TEXT("DM-Deck16][?Game=Botpack.DeathMatchPlus?TimeLimit=0?FragLimit=0 INI=UnrealTournament.ini USERINI=User.ini");
+#else
+	// The engine reads a first token with no dash as the map URL.
+	const TCHAR* CommandLine = TEXT("-INI=UnrealTournament.ini -USERINI=User.ini");
+#endif
+
+	UEngine* Engine = NULL;
+	try
+	{
+		appInit( TEXT("UT99Wii"), CommandLine, &appWiiMalloc(), WiiEngineLog(), &Error, &Warn,
+			&FileManager, FConfigCacheIni::Factory, 1 );
+		GIsServer = GIsClient = GIsScriptable = 1;
+		GIsEditor = 0;
+		GLazyLoad = 1;
+		Engine = InitWiiEngine();
+		if( Engine )
+			MainLoop( Engine );
+		else
+			appErrorf( TEXT("Wii engine initialization failed.") );
+	}
+	catch( ... )
+	{
+		GIsRunning = 0;
+		GIsCriticalError = 1;
+		if( !GErrorHist[0] )
+			appStrcpy( GErrorHist, TEXT("Unknown Wii startup error.") );
+		printf( "GErrorHist: %s\n", GErrorHist );
+#ifdef UT99WII_SMOKE_TEST
+		printf( "UTW_SMOKE FAIL: engine startup or tick error\n" );
+#endif
 	}
 	WiiDrvShutdown( &WiiLogFile );
 #endif

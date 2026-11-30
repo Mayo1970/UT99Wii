@@ -8,6 +8,9 @@
 
 #include "EnginePrivate.h"
 #include "UnRender.h"
+#ifdef PLATFORM_WII
+#include "FMallocWii.h"
+#endif
 
 /*-----------------------------------------------------------------------------
 	Object class implementation.
@@ -99,6 +102,8 @@ void UEngine::Init()
 	GEngineMem.Init( 65536 );
 #ifdef PLATFORM_DREAMCAST
 	GCache.Init( 1024 * 256, 2048 );
+#elif defined(PLATFORM_WII)
+	GCache.Init( GIsClient ? WII_GCACHE_BYTES : 1024 * 1024, 4096 );
 #else
 	GCache.Init( 1024 * 1024 * Clamp<INT>( GIsClient ? CacheSizeMegs : 1, 1, 1024 ), 4096 );
 #endif

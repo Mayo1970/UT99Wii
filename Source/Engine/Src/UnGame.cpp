@@ -7,6 +7,9 @@
 =============================================================================*/
 
 #include "EnginePrivate.h"
+#ifdef PLATFORM_WII
+#include "FMallocWii.h"
+#endif
 #include "UnRender.h"
 #include "UnNet.h"
 
@@ -1147,6 +1150,9 @@ ULevel* UGameEngine::LoadMap( const FURL& URL, UPendingLevel* Pending, const TMa
 	}
 
 	// Successfully started local level.
+#ifdef PLATFORM_WII
+	appWiiMemLog( *GLog, *URL.Map );
+#endif
 	return GLevel;
 	unguard;
 }

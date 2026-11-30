@@ -138,12 +138,15 @@ static UBOOL SelectRoot( const char* Candidate )
 // Also the forced exit: the engine state can be broken, so nothing is flushed here.
 static void ReturnToLoader()
 {
+	fflush( NULL );
 	WiiDrvUnmount();
 	WPAD_Shutdown();
 	printf( "UT99Wii: exit\n" );
 	if( GPowerLatched )
 		SYS_ResetSystem( SYS_POWEROFF, 0, 0 );
-	exit( 0 );
+	fflush( stdout );
+	// exit() would close leaked files on the unmounted drive, so skip the stdio cleanup.
+	_exit( 0 );
 }
 
 UBOOL WiiDrvInit( INT Argc, char** Argv )

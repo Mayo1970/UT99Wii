@@ -13,8 +13,14 @@
 //
 // Model objects are used for brushes and for the level itself.
 //
+#ifdef PLATFORM_WII
+// Half the retail maps exceed the Dreamcast limits; the largest has 10337 nodes and 14840 points.
+enum {MAX_NODES  = 32768};
+enum {MAX_POINTS = 32768};
+#else
 enum {MAX_NODES  = 4096};
 enum {MAX_POINTS = 8192};
+#endif
 class ENGINE_API UModel : public UPrimitive
 {
 #ifndef NODECALS

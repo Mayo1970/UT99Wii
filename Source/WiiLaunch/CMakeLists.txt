@@ -10,6 +10,10 @@ if(UT99WII_ENDIAN_DUMP)
   target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_ENDIAN_DUMP)
 endif()
 
+if(UT99WII_MEM_TEST)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_MEM_TEST)
+endif()
+
 set(LINK_PACKAGES ${INSTALL_TARGETS})
 target_link_libraries(${PROJECT_NAME} PRIVATE
   -Wl,--whole-archive ${LINK_PACKAGES} -Wl,--no-whole-archive

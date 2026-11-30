@@ -1,4 +1,5 @@
 #include "WiiDrv.h"
+#include "WiiVideo.h"
 #include "FOutputDeviceFile.h"
 
 #include <fat.h>
@@ -140,6 +141,7 @@ static void ReturnToLoader()
 {
 	fflush( NULL );
 	WiiDrvUnmount();
+	WiiVideoShutdown();
 	WPAD_Shutdown();
 	printf( "UT99Wii: exit\n" );
 	if( GPowerLatched )

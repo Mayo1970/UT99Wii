@@ -25,7 +25,8 @@ for d in Textures Sounds Music; do
 done
 
 mkdir -p "$ROOT/$OUT/ini" "$ROOT/$OUT/user/Config" || fail "cannot create smoke output directory"
-cp "$ROOT/packaging/wii/System/UnrealTournament.ini" "$ROOT/$OUT/ini/UnrealTournament.ini" || fail "cannot copy Wii UnrealTournament.ini"
+# Values away from the defaults prove that the client reads its ini section.
+sed 's/^UseVSync=.*/UseVSync=False/; s/^SafeArea=.*/SafeArea=5/' 	"$ROOT/packaging/wii/System/UnrealTournament.ini" > "$ROOT/$OUT/ini/UnrealTournament.ini" || fail "cannot copy Wii UnrealTournament.ini"
 cat >> "$ROOT/$OUT/ini/UnrealTournament.ini" <<'SMOKE_INI'
 [Botpack.DeathMatchPlus]
 InitialBots=4
@@ -116,6 +117,7 @@ if grep -q 'UTW_SMOKE FAIL:' "$LOG"; then
 	SMOKE_LINE="$(grep 'UTW_SMOKE FAIL:' "$LOG" | tail -n 1 | sed 's/^UTW_SMOKE FAIL: //' | tr -d '\r')"
 	fail "$SMOKE_LINE"
 fi
+grep -q 'WiiVideo: mode .*vsync off, safe area 5%' "$LOG" || fail "WiiVideo mode line missing or ini values not applied"
 grep -q 'UTW_SMOKE PASS' "$LOG" || fail "UTW_SMOKE PASS line missing"
 
 echo "SMOKE PASS"

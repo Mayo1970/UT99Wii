@@ -10,12 +10,17 @@
 #include "FMallocWii.h"
 #include "FFileManagerWii.h"
 #include "WiiDrv.h"
+#include "WiiVideo.h"
 #include "FConfigCacheIni.h"
 #include "FOutputDeviceAnsiError.h"
 #include "FFeedbackContextAnsi.h"
 #include "Engine.h"
 #if defined(UT99WII_ENDIAN_DUMP) || defined(UT99WII_MEM_TEST)
 #include <fat.h>
+#endif
+#ifdef UT99WII_VIDEO_TEST
+#include <math.h>
+#include <ogc/lwp_watchdog.h>
 #endif
 #ifdef UT99WII_DRV_TEST
 #include <pthread.h>
@@ -431,6 +436,8 @@ static const TCHAR* RunWiiDrvSelfTests( FFileManagerWii& FileManager )
 		!WiiTestConfigEquals(TEXT("Engine.GameEngine"),TEXT("UseSound"),TEXT("True")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("NetworkDevice"),TEXT("IpDrv.TcpNetDriver")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("Console"),TEXT("UTMenu.UTConsole")) ||
+		!WiiTestConfigEquals(TEXT("WiiDrv.WiiClient"),TEXT("UseVSync"),TEXT("True")) ||
+		!WiiTestConfigEquals(TEXT("WiiDrv.WiiClient"),TEXT("SafeArea"),TEXT("0")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("GameEngine"),TEXT("Engine.GameEngine")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("Render"),TEXT("Render.Render")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("Input"),TEXT("Engine.Input")) ||
@@ -466,7 +473,7 @@ static const TCHAR* RunWiiDrvSelfTests( FFileManagerWii& FileManager )
 }
 #endif
 
-#if !defined(UT99WII_DRV_TEST) && !defined(UT99WII_MEM_TEST) && !defined(UT99WII_ENDIAN_DUMP)
+#if !defined(UT99WII_DRV_TEST) && !defined(UT99WII_MEM_TEST) && !defined(UT99WII_ENDIAN_DUMP) && !defined(UT99WII_VIDEO_TEST)
 static UEngine* InitWiiEngine()
 {
 	guard(InitWiiEngine);
@@ -575,6 +582,10 @@ static void RunWiiSmokeChecks( UGameEngine* Engine, INT TickCount, UClass* BotCl
 	printf( "UTW_SMOKE bot moved over 100 units: %s\n", AnyBotMoved ? "yes" : "no" );
 	printf( "UTW_SMOKE game time: %.3f\n", GameTime );
 	printf( "UTW_SMOKE draw calls: complex=%d gouraud=%d tile=%d\n", ComplexCalls, GouraudCalls, TileCalls );
+	INT Presents = WiiVideoGetPresentedFrames();
+	INT Xfb0Presents = WiiVideoGetXfbFrameCount( 0 );
+	INT Xfb1Presents = WiiVideoGetXfbFrameCount( 1 );
+	printf( "UTW_SMOKE presents: total=%d xfb0=%d xfb1=%d\n", Presents, Xfb0Presents, Xfb1Presents );
 
 	UBOOL HeapOk = 0;
 	try
@@ -595,6 +606,10 @@ static void RunWiiSmokeChecks( UGameEngine* Engine, INT TickCount, UClass* BotCl
 		WiiSmokeSetFailure( Failure, TEXT("wrong or missing level map") );
 	if( TickCount!=600 )
 		WiiSmokeSetFailure( Failure, TEXT("tick count was not 600") );
+	if( Presents<TickCount )
+		WiiSmokeSetFailure( Failure, TEXT("fewer viewport presents than ticks") );
+	if( Abs(Xfb0Presents-Xfb1Presents)>1 )
+		WiiSmokeSetFailure( Failure, TEXT("XFB present counts differed by more than one") );
 	if( !BotClass )
 		WiiSmokeSetFailure( Failure, TEXT("Botpack.Bot class missing") );
 	if( AliveBots<4 )
@@ -680,6 +695,128 @@ static void MainLoop( UEngine* Engine )
 
 extern "C" { TCHAR GPackageUT99Wii[64] = TEXT("UT99Wii"); }
 
+#ifdef UT99WII_VIDEO_TEST
+static void WiiVideoTestVertex( FLOAT X, FLOAT Y, u8 Red, u8 Green, u8 Blue )
+{
+	GX_Position3f32( X, Y, 0.0f );
+	GX_Color4u8( Red, Green, Blue, 255 );
+}
+
+static void WiiVideoTestQuad( FLOAT X, FLOAT Y, FLOAT Width, FLOAT Height, u8 Red, u8 Green, u8 Blue )
+{
+	GX_Begin( GX_QUADS, GX_VTXFMT0, 4 );
+	WiiVideoTestVertex( X, Y, Red, Green, Blue );
+	WiiVideoTestVertex( X + Width, Y, Red, Green, Blue );
+	WiiVideoTestVertex( X + Width, Y + Height, Red, Green, Blue );
+	WiiVideoTestVertex( X, Y + Height, Red, Green, Blue );
+	GX_End();
+}
+
+static void WiiVideoTestCircle( FLOAT CenterX, FLOAT CenterY )
+{
+	const FLOAT Pi = 3.14159265358979323846f;
+	GX_Begin( GX_TRIANGLEFAN, GX_VTXFMT0, 66 );
+	WiiVideoTestVertex( CenterX, CenterY, 0, 255, 0 );
+	for( INT i=0; i<=64; ++i )
+	{
+		FLOAT Angle = 2.0f * Pi * (FLOAT)i / 64.0f;
+		WiiVideoTestVertex( CenterX + cosf(Angle)*160.0f, CenterY + sinf(Angle)*160.0f, 0, 255, 0 );
+	}
+	GX_End();
+}
+
+static void WiiVideoTestDrawFrame( INT Frame, UBOOL VSync )
+{
+	INT Width = WiiVideoGetLogicalWidth();
+	INT Height = WiiVideoGetLogicalHeight();
+	WiiVideoBeginFrame( 0.0f, 0.0f, 0.0f );
+	WiiVideoTestQuad( 0, 0, Width, Height, 0, 0, 64 );
+	WiiVideoTestCircle( Width * 0.5f, Height * 0.5f );
+	WiiVideoTestQuad( 40, 40, 100, 100, 255, 0, 0 );
+	WiiVideoTestQuad( Frame & 1 ? Width - 148 : Width - 248, 40, 100, 100, 255, 255, 0 );
+	WiiVideoTestQuad( 0, 0, Width, 8, 255, 255, 255 );
+	WiiVideoTestQuad( 0, Height - 8, Width, 8, 255, 255, 255 );
+	WiiVideoTestQuad( 0, 0, 8, Height, 255, 255, 255 );
+	WiiVideoTestQuad( Width - 8, 0, 8, Height, 255, 255, 255 );
+	WiiVideoPresent( VSync );
+}
+
+static UBOOL RunWiiVideoTest()
+{
+	if( !WiiVideoStart() )
+	{
+		printf( "UTW_VIDEO FAIL: GX initialization\n" );
+		WiiVideoShutdown();
+		printf( "UT99Wii: exit\n" );
+		return 0;
+	}
+
+	INT Width = WiiVideoGetLogicalWidth();
+	INT Height = WiiVideoGetLogicalHeight();
+	Mtx44 Projection;
+	Mtx Identity;
+	guOrtho( Projection, 0.0f, (f32)Height, 0.0f, (f32)Width, 0.0f, 1.0f );
+	GX_LoadProjectionMtx( Projection, GX_ORTHOGRAPHIC );
+	guMtxIdentity( Identity );
+	GX_LoadPosMtxImm( Identity, GX_PNMTX0 );
+	GX_SetCurrentMtx( GX_PNMTX0 );
+	GX_SetCullMode( GX_CULL_NONE );
+	GX_SetBlendMode( GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_COPY );
+	GX_SetZMode( GX_FALSE, GX_ALWAYS, GX_FALSE );
+	GX_SetColorUpdate( GX_TRUE );
+	GX_SetNumChans( 1 );
+	GX_SetChanCtrl( GX_COLOR0A0, GX_DISABLE, GX_SRC_REG, GX_SRC_VTX, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE );
+	GX_SetNumTexGens( 0 );
+	GX_SetNumTevStages( 1 );
+	GX_SetTevOrder( GX_TEVSTAGE0, GX_TEXCOORDNULL, GX_TEXMAP_NULL, GX_COLOR0A0 );
+	GX_SetTevColorIn( GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_RASC );
+	GX_SetTevAlphaIn( GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_RASA );
+	GX_SetTevColorOp( GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV );
+	GX_SetTevAlphaOp( GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV );
+	GX_ClearVtxDesc();
+	GX_SetVtxDesc( GX_VA_POS, GX_DIRECT );
+	GX_SetVtxDesc( GX_VA_CLR0, GX_DIRECT );
+	GX_SetVtxAttrFmt( GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0 );
+	GX_SetVtxAttrFmt( GX_VTXFMT0, GX_VA_CLR0, GX_CLR_RGBA, GX_RGBA8, 0 );
+
+	u64 Start = gettime();
+	for( INT i=0; i<120; ++i )
+		WiiVideoTestDrawFrame( i, 1 );
+	unsigned long VSyncMs = (unsigned long)ticks_to_millisecs( gettime() - Start );
+
+	Start = gettime();
+	for( INT i=0; i<120; ++i )
+		WiiVideoTestDrawFrame( i, 0 );
+	unsigned long NoVSyncMs = (unsigned long)ticks_to_millisecs( gettime() - Start );
+
+	WiiVideoSetSafeArea( 8 );
+	for( INT i=0; i<60; ++i )
+		WiiVideoTestDrawFrame( i, 1 );
+	WiiVideoSetSafeArea( 0 );
+	for( INT i=0; i<60; ++i )
+		WiiVideoTestDrawFrame( i, 1 );
+
+	INT Frames = WiiVideoGetPresentedFrames();
+	INT Xfb0 = WiiVideoGetXfbFrameCount( 0 );
+	INT Xfb1 = WiiVideoGetXfbFrameCount( 1 );
+	INT Difference = Abs( Xfb0 - Xfb1 );
+	INT ExpectedMs = 120000 / WiiVideoGetRefreshRate();
+	INT CountsOk = Frames == 360 && Xfb0 + Xfb1 == Frames && Difference <= 1;
+	INT TimingOk = VSyncMs >= ExpectedMs * 9 / 10 && VSyncMs <= ExpectedMs * 11 / 10;
+	printf( "UTW_VIDEO frames=%d xfb0=%d xfb1=%d vsync_ms=%lu novsync_ms=%lu\n",
+		Frames, Xfb0, Xfb1, VSyncMs, NoVSyncMs );
+	if( !CountsOk )
+		printf( "UTW_VIDEO FAIL: frame or XFB counts\n" );
+	else if( !TimingOk )
+		printf( "UTW_VIDEO FAIL: vsync duration\n" );
+	else
+		printf( "UTW_VIDEO PASS\n" );
+	WiiVideoShutdown();
+	printf( "UT99Wii: exit\n" );
+	return CountsOk && TimingOk;
+}
+#endif
+
 int main( int Argc, char** Argv )
 {
 	appWiiStackPaint();
@@ -688,22 +825,17 @@ int main( int Argc, char** Argv )
 		printf( "UT99Wii: memory arenas could not be initialized\n" );
 		return 1;
 	}
-	VIDEO_Init();
-	GXRModeObj* rmode = VIDEO_GetPreferredMode(NULL);
-	void* xfb = MEM_K0_TO_K1(SYS_AllocateFramebuffer(rmode));
-	if (!xfb)
+	if( !WiiVideoInit() )
+	{
+		printf( "UT99Wii: video initialization failed\n" );
 		return 1;
+	}
 
-	console_init(xfb, 20, 20, rmode->fbWidth, rmode->xfbHeight, rmode->fbWidth * VI_DISPLAY_PIX_SZ);
-	VIDEO_Configure(rmode);
-	VIDEO_SetNextFramebuffer(xfb);
-	VIDEO_SetBlack(FALSE);
-	VIDEO_Flush();
-	VIDEO_WaitVSync();
-	if (rmode->viTVMode & VI_NON_INTERLACE)
-		VIDEO_WaitVSync();
-
-#ifdef UT99WII_DRV_TEST
+#ifdef UT99WII_VIDEO_TEST
+	SYS_STDIO_Report( true );
+	printf( "%s\n", WiiVideoGetStatusLine( 1, 0 ) );
+	return RunWiiVideoTest() ? 0 : 1;
+#elif defined(UT99WII_DRV_TEST)
 	SYS_STDIO_Report( true );
 	UBOOL HasDataRoot = WiiDrvInit( Argc, Argv );
 	appStrcpy( GModule, TEXT("UT99Wii") );

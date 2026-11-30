@@ -1,15 +1,27 @@
 #include "WiiDrv.h"
+#include "WiiVideo.h"
 
 IMPLEMENT_CLASS(UWiiViewport);
 IMPLEMENT_CLASS(UWiiClient);
 IMPLEMENT_CLASS(UNullRenderDevice);
 IMPLEMENT_CLASS(UNullAudioSubsystem);
 
+void UWiiClient::StaticConstructor()
+{
+	guard(UWiiClient::StaticConstructor);
+	new(GetClass(),TEXT("UseVSync"),RF_Public)UBoolProperty(CPP_PROPERTY(UseVSync),TEXT("Video"),CPF_Config);
+	new(GetClass(),TEXT("SafeArea"),RF_Public)UIntProperty(CPP_PROPERTY(SafeArea),TEXT("Video"),CPF_Config);
+	// Defaults go on the class default object: a C++ constructor would overwrite the ini values.
+	UseVSync = FIRST_BITFIELD;
+	SafeArea = 0;
+	unguard;
+}
+
 UWiiClient::UWiiClient()
 {
 	FullscreenViewport = NULL;
-	FullscreenViewportX = WindowedViewportX = 640;
-	FullscreenViewportY = WindowedViewportY = 480;
+	FullscreenViewportX = WindowedViewportX = WiiVideoGetLogicalWidth();
+	FullscreenViewportY = WindowedViewportY = WiiVideoGetLogicalHeight();
 	FullscreenColorBits = WindowedColorBits = 16;
 }
 
@@ -25,9 +37,12 @@ void UWiiClient::Init( UEngine* InEngine )
 {
 	guard(UWiiClient::Init);
 	UClient::Init( InEngine );
-	FullscreenViewportX = WindowedViewportX = 640;
-	FullscreenViewportY = WindowedViewportY = 480;
+	SafeArea = Clamp( SafeArea, 0, 10 );
+	WiiVideoSetSafeArea( SafeArea );
+	FullscreenViewportX = WindowedViewportX = WiiVideoGetLogicalWidth();
+	FullscreenViewportY = WindowedViewportY = WiiVideoGetLogicalHeight();
 	FullscreenColorBits = WindowedColorBits = 16;
+	debugf( TEXT("%s"), appFromAnsi(WiiVideoGetStatusLine((UseVSync & FIRST_BITFIELD)!=0,SafeArea)) );
 	unguard;
 }
 
@@ -58,6 +73,13 @@ void UWiiClient::Tick()
 UBOOL UWiiClient::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 {
 	guard(UWiiClient::Exec);
+	if( ParseCommand(&Cmd,TEXT("VSYNC")) )
+	{
+		UseVSync = (UseVSync & FIRST_BITFIELD) ? 0 : FIRST_BITFIELD;
+		SaveConfig();
+		Ar.Logf( TEXT("VSync %s"), (UseVSync & FIRST_BITFIELD) ? TEXT("on") : TEXT("off") );
+		return 1;
+	}
 	return UClient::Exec( Cmd, Ar );
 	unguard;
 }
@@ -110,7 +132,7 @@ void UWiiClient::TryRenderDevice( UWiiViewport* Viewport, const TCHAR* ClassName
 		return;
 
 	URenderDevice* Device = ConstructObject<URenderDevice>( RenderClass );
-	if( Device->Init( Viewport, 640, 480, 2, 1 ) )
+	if( Device->Init( Viewport, WiiVideoGetLogicalWidth(), WiiVideoGetLogicalHeight(), 2, 1 ) )
 		Viewport->RenDev = Device;
 	else
 	{
@@ -125,8 +147,8 @@ UWiiViewport::UWiiViewport( ULevel* InLevel, UWiiClient* InClient )
 , Client( InClient )
 {
 	guard(UWiiViewport::UWiiViewport);
-	SizeX = 640;
-	SizeY = 480;
+	SizeX = WiiVideoGetLogicalWidth();
+	SizeY = WiiVideoGetLogicalHeight();
 	ColorBytes = 2;
 	Caps = 0;
 	HoldCount = 0;
@@ -145,6 +167,7 @@ void UWiiViewport::Destroy()
 UBOOL UWiiViewport::Lock( FPlane FlashScale, FPlane FlashFog, FPlane ScreenClear, DWORD RenderLockFlags, BYTE* HitData, INT* HitSize )
 {
 	guard(UWiiViewport::Lock);
+	WiiVideoBeginFrame( ScreenClear.X, ScreenClear.Y, ScreenClear.Z );
 	return UViewport::Lock( FlashScale, FlashFog, ScreenClear, RenderLockFlags, HitData, HitSize );
 	unguard;
 }
@@ -153,13 +176,39 @@ void UWiiViewport::Unlock( UBOOL Blit )
 {
 	guard(UWiiViewport::Unlock);
 	UViewport::Unlock( Blit );
+	if( Blit )
+		WiiVideoPresent( (Client->UseVSync & FIRST_BITFIELD) != 0 );
 	unguard;
 }
 
 UBOOL UWiiViewport::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 {
 	guard(UWiiViewport::Exec);
-	return UViewport::Exec( Cmd, Ar );
+	if( UViewport::Exec(Cmd,Ar) )
+		return 1;
+	if( ParseCommand(&Cmd,TEXT("GetRes")) )
+	{
+		Ar.Logf( TEXT("%ix%i"), WiiVideoGetLogicalWidth(), WiiVideoGetLogicalHeight() );
+		return 1;
+	}
+	else if( ParseCommand(&Cmd,TEXT("GetCurrentRes")) )
+	{
+		Ar.Logf( TEXT("%ix%i"), SizeX, SizeY );
+		return 1;
+	}
+	else if( ParseCommand(&Cmd,TEXT("SetRes")) )
+		return 1;
+	else if( ParseCommand(&Cmd,TEXT("GetColorDepths")) )
+	{
+		Ar.Log( TEXT("16") );
+		return 1;
+	}
+	else if( ParseCommand(&Cmd,TEXT("GetCurrentColorDepth")) )
+	{
+		Ar.Log( TEXT("16") );
+		return 1;
+	}
+	return 0;
 	unguard;
 }
 
@@ -187,9 +236,11 @@ void UWiiViewport::OpenWindow( DWORD ParentWindow, UBOOL Temporary, INT NewX, IN
 {
 	guard(UWiiViewport::OpenWindow);
 
-	SizeX = 640;
-	SizeY = 480;
+	SizeX = WiiVideoGetLogicalWidth();
+	SizeY = WiiVideoGetLogicalHeight();
 	ColorBytes = 2;
+	if( !WiiVideoStart() )
+		appErrorf( TEXT("Wii video GX initialization failed.") );
 	Client->MakeCurrent( this );
 	if( Actor )
 		Actor->ShowFlags |= SHOW_RealTime;
@@ -236,10 +287,10 @@ UBOOL UWiiViewport::IsFullscreen()
 UBOOL UWiiViewport::ResizeViewport( DWORD BlitType, INT X, INT Y, INT InColorBytes )
 {
 	guard(UWiiViewport::ResizeViewport);
-	if( RenDev && !RenDev->SetRes(640,480,2,1) )
+	if( RenDev && !RenDev->SetRes(WiiVideoGetLogicalWidth(),WiiVideoGetLogicalHeight(),2,1) )
 		return 0;
-	SizeX = 640;
-	SizeY = 480;
+	SizeX = WiiVideoGetLogicalWidth();
+	SizeY = WiiVideoGetLogicalHeight();
 	ColorBytes = 2;
 	return 1;
 	unguard;

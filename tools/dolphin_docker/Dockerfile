@@ -20,6 +20,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     mtools dosfstools libasound2t64 libavcodec60 libavformat60 libavutil58 \
     libbluetooth3 libcurl4t64 libevdev2 libfmt9 libmbedtls14 libminiupnpc17 \
     libpugixml1v5 libsfml-system2.6 libswscale7 libusb-1.0-0 libxxhash0 libzstd1 \
-    zlib1g libudev1 ca-certificates && rm -rf /var/lib/apt/lists/*
+    zlib1g libudev1 ca-certificates mesa-vulkan-drivers libvulkan1 && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/dolphin /opt/dolphin
 ENV PATH="/opt/dolphin/bin:${PATH}"

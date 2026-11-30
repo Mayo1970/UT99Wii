@@ -28,6 +28,9 @@
 #ifdef UT99WII_TEX_TEST
 UBOOL RunWiiTextureTest();
 #endif
+#ifdef UT99WII_DRAW_TEST
+UBOOL RunWiiDrawTest();
+#endif
 #ifdef UT99WII_DRV_TEST
 #include <pthread.h>
 #include <ogc/lwp.h>
@@ -434,9 +437,9 @@ static const TCHAR* RunWiiDrvSelfTests( FFileManagerWii& FileManager )
 	TCHAR UserName[256];
 	if( !GConfig || !GConfig->GetInt(TEXT("Engine.GameEngine"),TEXT("CacheSizeMegs"),CacheSize) || CacheSize!=4 ||
 		!WiiTestConfigSectionHas(TEXT("Core.System"),TEXT("Paths=../System/*.u")) ||
-		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("GameRenderDevice"),TEXT("WiiDrv.NullRenderDevice")) ||
-		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("WindowedRenderDevice"),TEXT("WiiDrv.NullRenderDevice")) ||
-		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("RenderDevice"),TEXT("WiiDrv.NullRenderDevice")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("GameRenderDevice"),TEXT("GXDrv.GXRenderDevice")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("WindowedRenderDevice"),TEXT("GXDrv.GXRenderDevice")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("RenderDevice"),TEXT("GXDrv.GXRenderDevice")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("AudioDevice"),TEXT("WiiDrv.NullAudioSubsystem")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("ViewportManager"),TEXT("WiiDrv.WiiClient")) ||
 		!WiiTestConfigEquals(TEXT("Engine.GameEngine"),TEXT("UseSound"),TEXT("True")) ||
@@ -479,7 +482,7 @@ static const TCHAR* RunWiiDrvSelfTests( FFileManagerWii& FileManager )
 }
 #endif
 
-#if !defined(UT99WII_DRV_TEST) && !defined(UT99WII_MEM_TEST) && !defined(UT99WII_ENDIAN_DUMP) && !defined(UT99WII_VIDEO_TEST) && !defined(UT99WII_TEX_TEST)
+#if !defined(UT99WII_DRV_TEST) && !defined(UT99WII_MEM_TEST) && !defined(UT99WII_ENDIAN_DUMP) && !defined(UT99WII_VIDEO_TEST) && !defined(UT99WII_TEX_TEST) && !defined(UT99WII_DRAW_TEST)
 static UEngine* InitWiiEngine()
 {
 	guard(InitWiiEngine);
@@ -859,7 +862,11 @@ int main( int Argc, char** Argv )
 	}
 	if( !WiiVideoInit() )
 	{
+#ifdef UT99WII_DRAW_TEST
+		printf( "UTW_DRAW FAIL: video initialization\nUTW_DRAW FAIL\nUT99Wii: exit\n" );
+#else
 		printf( "UT99Wii: video initialization failed\n" );
+#endif
 		return 1;
 	}
 
@@ -907,6 +914,51 @@ int main( int Argc, char** Argv )
 	printf( TextureTestOk ? "UTW_TEX PASS\n" : "UTW_TEX FAIL\n" );
 	WiiDrvShutdown( &WiiLogFile );
 	return TextureTestOk ? 0 : 1;
+#elif defined(UT99WII_DRAW_TEST)
+	SYS_STDIO_Report( true );
+	printf( "%s\n", WiiVideoGetStatusLine( 1, 0 ) );
+	if( !WiiVideoStart() )
+	{
+		printf( "UTW_DRAW FAIL: GX initialization\nUTW_DRAW FAIL\nUT99Wii: exit\n" );
+		WiiVideoShutdown();
+		return 1;
+	}
+	UBOOL HasDataRoot = WiiDrvInit( Argc, Argv );
+	appStrcpy( GModule, TEXT("UT99Wii") );
+	GIsStarted = GIsGuarded = 1;
+	UBOOL DrawTestOk = 0;
+	UBOOL DrawTestStarted = 0;
+	FFileManagerWii FileManager;
+	FOutputDeviceAnsiError Error;
+	FFeedbackContextAnsi Warn;
+	try
+	{
+		if( !HasDataRoot )
+			printf( "UTW_DRAW FAIL: mount and data root\n" );
+		else if( !SetWiiLogFilename() )
+			printf( "UTW_DRAW FAIL: log filename bounds\n" );
+		else
+		{
+			appInit( TEXT("UT99Wii"), TEXT("INI=UnrealTournament.ini USERINI=User.ini"),
+				&appWiiMalloc(), WiiEngineLog(), &Error, &Warn, &FileManager, FConfigCacheIni::Factory, 0 );
+			UObject::SetLanguage( TEXT("int") );
+			GIsEditor = 0;
+			GIsClient = GIsServer = GIsScriptable = 1;
+			GLazyLoad = 1;
+			DrawTestStarted = 1;
+			DrawTestOk = RunWiiDrawTest();
+		}
+	}
+	catch( ... )
+	{
+		printf( "UTW_DRAW FAIL: unexpected exception: %s\n", GErrorHist );
+	}
+	if( !DrawTestStarted || !DrawTestOk )
+		printf( "UTW_DRAW FAIL\n" );
+	else
+		printf( "UTW_DRAW PASS\n" );
+	WiiDrvShutdown( &WiiLogFile );
+	return DrawTestOk ? 0 : 1;
 #elif defined(UT99WII_DRV_TEST)
 	SYS_STDIO_Report( true );
 	UBOOL HasDataRoot = WiiDrvInit( Argc, Argv );

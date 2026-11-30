@@ -10,6 +10,19 @@
 #include "UnRender.h"
 #include "UnNet.h"
 
+#ifdef PLATFORM_WII
+static _WORD appWiiLittleEndian16( _WORD Value )
+{
+	return (_WORD)((Value >> 8) | (Value << 8));
+}
+
+static DWORD appWiiLittleEndian32( DWORD Value )
+{
+	return ((Value & 0x000000ffu) << 24) | ((Value & 0x0000ff00u) << 8) |
+		((Value & 0x00ff0000u) >> 8) | ((Value & 0xff000000u) >> 24);
+}
+#endif
+
 /*-----------------------------------------------------------------------------
 	URenderDevice.
 -----------------------------------------------------------------------------*/
@@ -604,14 +617,34 @@ UBOOL UViewport::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 				#endif
 
 				// File header.
+				#if defined(PLATFORM_WII)
+				DWORD RowBytes = ((DWORD)SizeX * 3u + 3u) & ~3u;
+				DWORD ImageBytes = RowBytes * (DWORD)SizeY;
+				FH.bfType		= appWiiLittleEndian16('B' + 256*'M');
+				FH.bfSize		= appWiiLittleEndian32(sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER) + ImageBytes);
+				#else
 				FH.bfType		= 'B' + 256*'M';
 				FH.bfSize		= sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER) + 3 * SizeX * SizeY;
+				#endif
 				FH.bfReserved1	= 0;
 				FH.bfReserved2	= 0;
+				#if defined(PLATFORM_WII)
+				FH.bfOffBits	= appWiiLittleEndian32(sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER));
+				#else
 				FH.bfOffBits	= sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
+				#endif
 				Ar->Serialize( &FH, sizeof(FH) );
 
 				// Info header.
+				#if defined(PLATFORM_WII)
+				IH.biSize			= appWiiLittleEndian32(sizeof(BITMAPINFOHEADER));
+				IH.biWidth			= (INT)appWiiLittleEndian32((DWORD)SizeX);
+				IH.biHeight			= (INT)appWiiLittleEndian32((DWORD)SizeY);
+				IH.biPlanes			= appWiiLittleEndian16(1);
+				IH.biBitCount		= appWiiLittleEndian16(24);
+				IH.biCompression	= 0;
+				IH.biSizeImage		= appWiiLittleEndian32(ImageBytes);
+				#else
 				IH.biSize			= sizeof(BITMAPINFOHEADER);
 				IH.biWidth			= SizeX;
 				IH.biHeight			= SizeY;
@@ -619,6 +652,7 @@ UBOOL UViewport::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 				IH.biBitCount		= 24;
 				IH.biCompression	= 0; //BI_RGB
 				IH.biSizeImage		= SizeX * SizeY * 3;
+				#endif
 				IH.biXPelsPerMeter	= 0;
 				IH.biYPelsPerMeter	= 0;
 				IH.biClrUsed		= 0;
@@ -626,6 +660,17 @@ UBOOL UViewport::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 				Ar->Serialize( &IH, sizeof(IH) );
 
 				// Colors.
+				#if defined(PLATFORM_WII)
+				BYTE Padding[3] = { 0, 0, 0 };
+				for( INT i=SizeY-1; i>=0; i-- )
+				{
+					for( INT j=0; j<SizeX; j++ )
+						Ar->Serialize( &Buf[i*SizeX+j], 3 );
+					INT PaddingBytes = (INT)(RowBytes - (DWORD)SizeX*3u);
+					if( PaddingBytes )
+						Ar->Serialize( Padding, PaddingBytes );
+				}
+				#else
 				#if _MSC_VER
 				for( INT i=SizeY-1; i>=0; i-- )
 					for( INT j=0; j<SizeX; j++ )
@@ -634,6 +679,7 @@ UBOOL UViewport::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 				for( INT i=SizeY; i>0; i-- )
 					for( INT j=0; j<SizeX; j++ )
 						Ar->Serialize( &Buf[i*SizeX+j], 3 );
+				#endif
 				#endif
 
 				// Success.

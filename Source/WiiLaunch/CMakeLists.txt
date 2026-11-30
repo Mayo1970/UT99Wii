@@ -31,6 +31,11 @@ if(UT99WII_TEX_TEST)
   target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_TEX_TEST)
 endif()
 
+if(UT99WII_DRAW_TEST)
+  target_sources(${PROJECT_NAME} PRIVATE Src/WiiDrawTest.cpp)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_DRAW_TEST)
+endif()
+
 if(UT99WII_LOG_FILE)
   target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_LOG_FILE)
 endif()

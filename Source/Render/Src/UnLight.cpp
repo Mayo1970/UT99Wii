@@ -1441,7 +1441,11 @@ void FLightInfo::ComputeFromActor( FTextureInfo* Map, FSceneNode* Frame )
 				Palette[i].B = Min<INT>( Unfix(FixR), 127 ); FixR+=FixDR;
 				Palette[i].G = Min<INT>( Unfix(FixG), 127 ); FixG+=FixDG;
 				Palette[i].R = Min<INT>( Unfix(FixB), 127 ); FixB+=FixDB;
+#if defined(PLATFORM_WII) && defined(PLATFORM_BIG_ENDIAN)
+				Palette[i].A = 0;
+#else
 				Palette[i].A = 255;
+#endif
 			}
 		}
 		Palette = (FColor*)(Color+1);
@@ -1763,7 +1767,12 @@ void FLightManager::SetupForSurf
 
 	// Handle static lighting.
 	DWORD* Stream = (DWORD*)GCache.Get(LightMap.CacheID,*TopItemToUnlock++);
+#if defined(PLATFORM_WII)
+	struct FMoverStamp{ INT iLeaf; FVector Location; FRotator Rotation; INT Changed; };
+	FMoverStamp* Stamp = (FMoverStamp*)Stream;
+#else
 	struct FMoverStamp{ INT iLeaf; FVector Location; FRotator Rotation; };
+#endif
 	if( Mover && Stream )
 	{
 		StaticLightingChanged |= ((FMoverStamp*)Stream)->iLeaf    != Mover->Region.iLeaf;
@@ -1783,6 +1792,10 @@ void FLightManager::SetupForSurf
 			((FMoverStamp*)Stream)->Location = Mover->Location;
 			((FMoverStamp*)Stream)->Rotation = Mover->Rotation;
 		}
+#if defined(PLATFORM_WII)
+		Stamp = (FMoverStamp*)Stream;
+		Stamp->Changed = 1;
+#endif
 		Stream += sizeof(FMoverStamp)/sizeof(DWORD);
 		LightMap.MaxColor = (FColor*)Stream++;
 		*LightMap.MaxColor = FColor(255,255,255,255);
@@ -1823,6 +1836,14 @@ void FLightManager::SetupForSurf
 		Stream += sizeof(FMoverStamp)/sizeof(DWORD);
 		LightMap.MaxColor = (FColor*)Stream++;
 	}
+#if defined(PLATFORM_WII)
+	// A dynamic light draws its own copy, so the flag waits until the static map is drawn again.
+	if( Stamp->Changed && !DynamicLights && !MovingLights )
+	{
+		LightMap.bRealtimeChanged = 1;
+		Stamp->Changed = 0;
+	}
+#endif
 
 	// Merge in the dynamic lights.
 	if( DynamicLights || MovingLights )

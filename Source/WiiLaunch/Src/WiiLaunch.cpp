@@ -437,9 +437,9 @@ static const TCHAR* RunWiiDrvSelfTests( FFileManagerWii& FileManager )
 	TCHAR UserName[256];
 	if( !GConfig || !GConfig->GetInt(TEXT("Engine.GameEngine"),TEXT("CacheSizeMegs"),CacheSize) || CacheSize!=4 ||
 		!WiiTestConfigSectionHas(TEXT("Core.System"),TEXT("Paths=../System/*.u")) ||
-		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("GameRenderDevice"),TEXT("WiiDrv.NullRenderDevice")) ||
-		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("WindowedRenderDevice"),TEXT("WiiDrv.NullRenderDevice")) ||
-		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("RenderDevice"),TEXT("WiiDrv.NullRenderDevice")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("GameRenderDevice"),TEXT("GXDrv.GXRenderDevice")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("WindowedRenderDevice"),TEXT("GXDrv.GXRenderDevice")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("RenderDevice"),TEXT("GXDrv.GXRenderDevice")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("AudioDevice"),TEXT("WiiDrv.NullAudioSubsystem")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("ViewportManager"),TEXT("WiiDrv.WiiClient")) ||
 		!WiiTestConfigEquals(TEXT("Engine.GameEngine"),TEXT("UseSound"),TEXT("True")) ||

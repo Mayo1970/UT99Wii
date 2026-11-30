@@ -1,4 +1,14 @@
 #include "CorePrivate.h"
+#include "UnEndianDump.h"
+
+static FEndianDumpBulkCallback GEndianDumpBulkCallback = NULL;
+static FEndianDumpSelfTestCallback GEndianDumpSelfTestCallback = NULL;
+
+void appSetEndianDumpCallbacks( FEndianDumpBulkCallback BulkCallback, FEndianDumpSelfTestCallback SelfTestCallback )
+{
+	GEndianDumpBulkCallback = BulkCallback;
+	GEndianDumpSelfTestCallback = SelfTestCallback;
+}
 
 class FEndianDumpHashArchive : public FArchive
 {
@@ -82,6 +92,30 @@ static DWORD HashScript( UStruct* Struct )
 	while( iCode < Struct->Script.Num() )
 		Struct->SerializeExpr( iCode, Ar );
 	return iCode == Struct->Script.Num() ? Ar.GetHash() : 0;
+}
+
+static UBOOL DumpLoadedBulkObjects( FOutputDevice& Out )
+{
+	TArray<ULinkerLoad*> Linkers;
+	for( TObjectIterator<ULinkerLoad> It; It; ++It )
+		Linkers.AddItem( *It );
+	for( INT i=0; i<Linkers.Num(); i++ )
+		for( INT j=i+1; j<Linkers.Num(); j++ )
+			if( appStricmp(Linkers(i)->LinkerRoot->GetName(),Linkers(j)->LinkerRoot->GetName()) > 0 )
+				Exchange( Linkers(i), Linkers(j) );
+
+	for( INT i=0; i<Linkers.Num(); i++ )
+	{
+		ULinkerLoad* Linker = Linkers(i);
+		Out.Logf( TEXT("BULK_PACKAGE\t%s"), Linker->LinkerRoot->GetName() );
+		for( INT j=0; j<Linker->ExportMap.Num(); j++ )
+		{
+			UObject* Object = Linker->ExportMap(j)._Object;
+			if( Object && GEndianDumpBulkCallback && !GEndianDumpBulkCallback(Object,Out) )
+				return 0;
+		}
+	}
+	return 1;
 }
 
 UBOOL appDumpPackageEndianTree( UObject* Package, FOutputDevice& Out )
@@ -199,14 +233,18 @@ UBOOL appEndianDumpPackages( const TCHAR* const* Files, INT Count, const TCHAR* 
 		new(GSys->Paths)FString(TEXT("../Sounds/*.uax"));
 		new(GSys->Paths)FString(TEXT("../Music/*.umx"));
 	}
-	// Lazy bulk data (mips, sounds) stays on disk; UTW-9 covers it.
+	// Lazy bulk data (mips, sounds) is loaded and unloaded one array at a time by the bulk dump.
 	GLazyLoad = 1;
 	UBOOL Result = 1;
+	if( GEndianDumpSelfTestCallback )
+		GEndianDumpSelfTestCallback( Out );
 	for( INT i=0; i<Count && Result; i++ )
 	{
 		Result = appDumpPackageEndianTree( UObject::LoadPackage( NULL, Files[i], LOAD_NoFail ), Out );
 		fflush( File );
 	}
+	if( Result )
+		Result = DumpLoadedBulkObjects( Out );
 	if( Result )
 		Result = RunScripts( Out );
 	fclose( File );

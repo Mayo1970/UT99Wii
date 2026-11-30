@@ -428,7 +428,8 @@ void FLightManager::Init()
 				// Add to sum.
 				DWORD Result = (Acc * 255) / FilterSum;
 				check(Result>=0 && Result<=255);
-				FilterTab[i][j] += (Result << (Pack*8));
+				// ShadowMapGen writes this as 4 pixels, so the first one must be at the lowest address.
+				FilterTab[i][j] += INTEL_ORDER(Result << (Pack*8));
 			}
 		}
 	}
@@ -2290,6 +2291,42 @@ void FLightManager::FinishActor()
 
 static FLightManager GLightManagerInstance;
 FLightManagerBase* GLightManager = &GLightManagerInstance;
+
+void appRenderEndianDumpSelfTest( FOutputDevice& Out )
+{
+	FTextureInfo Tex;
+	appMemzero( &Tex, sizeof(Tex) );
+	Tex.UClamp = Tex.USize = 1;
+	FLightInfo Info;
+	appMemzero( &Info, sizeof(Info) );
+	Info.MinU = Info.MinV = 0;
+	Info.MaxU = Info.MaxV = 1;
+	BYTE Illumination = 1;
+	Info.IlluminationMap = &Illumination;
+	FColor Palette[2];
+	Palette[1] = FColor(40,20,50,80);
+	Info.Palette = Palette;
+	FColor Initial(100,10,100,50);
+	DWORD Stream = GET_COLOR_DWORD(Initial);
+	DWORD Result = 0;
+	FLightManager::Merge( Tex, 0, 0, &Info, &Stream, &Result );
+	FColor Actual;
+	appMemcpy( &Actual, &Result, sizeof(Actual) );
+	UBOOL Passed = Actual.R==127 && Actual.G==30 && Actual.B==127 && Actual.A==127;
+	Out.Logf( TEXT("SELFTEST\tLIGHT_MERGE\t%i\t%i\t%i\t%i\t%i"), Passed, Actual.R, Actual.G, Actual.B, Actual.A );
+	DWORD ShadowMap[16];
+	BYTE ShadowBits[4] = { 0x1d, 0xc3, 0x07, 0xa0 };
+	GLightManagerInstance.Init();
+	FLightManager::ShadowMaskU = 2;
+	FLightManager::ShadowMaskSpace = 4;
+	Tex.UClamp = Tex.USize = 16;
+	Tex.VClamp = Tex.VSize = 2;
+	GLightManagerInstance.ShadowMapGen( Tex, ShadowBits, (BYTE*)ShadowMap );
+	DWORD Hash = 2166136261u;
+	for( INT i=0; i<32; i++ )
+		Hash = (Hash ^ ((BYTE*)ShadowMap)[i]) * 16777619u;
+	Out.Logf( TEXT("SELFTEST	SHADOW_MAP	%i	%i	%i	%i	%08x"), ((BYTE*)ShadowMap)[0], ((BYTE*)ShadowMap)[1], ((BYTE*)ShadowMap)[2], ((BYTE*)ShadowMap)[3], Hash );
+}
 
 /*------------------------------------------------------------------------------------
 	The End

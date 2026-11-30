@@ -15,6 +15,15 @@
 #include "FOutputDeviceAnsiError.h"
 #include "FFeedbackContextAnsi.h"
 #include "UnEndianDump.h"
+#include "UnEndianDumpEngine.h"
+
+extern void appRenderEndianDumpSelfTest( FOutputDevice& Out );
+
+static void RunEndianDumpSelfTests( FOutputDevice& Out )
+{
+	appDumpEngineEndianSelfTest( Out );
+	appRenderEndianDumpSelfTest( Out );
+}
 
 // Same package list as tools/endian_dump_test.sh; the dump lands on SD for the host-side diff.
 static void RunEndianDump()
@@ -38,6 +47,7 @@ static void RunEndianDump()
 	{
 		appInit( TEXT("UT99Wii"), TEXT(""), &Malloc, &Log, &Error, &Warn,
 			&FileManager, FConfigCacheIni::Factory, 0 );
+		appSetEndianDumpCallbacks( appDumpEngineBulkObject, RunEndianDumpSelfTests );
 		UObject::SetLanguage( TEXT("int") );
 		GIsClient = GIsServer = GIsEditor = GIsScriptable = 1;
 		if( !FileManager.SetDefaultDirectory( TEXT("sd:/apps/ut99wii/System") ) )

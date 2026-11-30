@@ -9,6 +9,97 @@ Revision history:
 
 #include "EnginePrivate.h" 
 
+static _WORD ReadWaveWord( const _WORD* Field )
+{
+#ifdef PLATFORM_BIG_ENDIAN
+	const BYTE* Data = (const BYTE*)Field;
+	return (_WORD)(Data[0] | (Data[1] << 8));
+#else
+	return *Field;
+#endif
+}
+
+static DWORD ReadWaveDword( const DWORD* Field )
+{
+#ifdef PLATFORM_BIG_ENDIAN
+	const BYTE* Data = (const BYTE*)Field;
+	return (DWORD)Data[0] | ((DWORD)Data[1] << 8) | ((DWORD)Data[2] << 16) | ((DWORD)Data[3] << 24);
+#else
+	return *Field;
+#endif
+}
+
+static void WriteWaveWord( _WORD* Field, _WORD Value )
+{
+#ifdef PLATFORM_BIG_ENDIAN
+	BYTE* Data = (BYTE*)Field;
+	Data[0] = (BYTE)Value;
+	Data[1] = (BYTE)(Value >> 8);
+#else
+	*Field = Value;
+#endif
+}
+
+static void WriteWaveDword( DWORD* Field, DWORD Value )
+{
+#ifdef PLATFORM_BIG_ENDIAN
+	BYTE* Data = (BYTE*)Field;
+	Data[0] = (BYTE)Value;
+	Data[1] = (BYTE)(Value >> 8);
+	Data[2] = (BYTE)(Value >> 16);
+	Data[3] = (BYTE)(Value >> 24);
+#else
+	*Field = Value;
+#endif
+}
+
+#ifndef PLATFORM_DREAMCAST
+static DWORD ReadWaveLE32( const BYTE* Data )
+{
+	return (DWORD)Data[0] | ((DWORD)Data[1] << 8) | ((DWORD)Data[2] << 16) | ((DWORD)Data[3] << 24);
+}
+#endif
+
+static INT ReadWaveSample16( const BYTE* Data )
+{
+#ifdef PLATFORM_BIG_ENDIAN
+	return (SWORD)((_WORD)Data[0] | ((_WORD)Data[1] << 8));
+#else
+	return *(const SWORD*)Data;
+#endif
+}
+
+static void WriteWaveSample16( BYTE* Data, SWORD Value )
+{
+#ifdef PLATFORM_BIG_ENDIAN
+	Data[0] = (BYTE)Value;
+	Data[1] = (BYTE)((_WORD)Value >> 8);
+#else
+	*(SWORD*)Data = Value;
+#endif
+}
+
+#ifdef PLATFORM_BIG_ENDIAN
+static BYTE* FindWaveChunk( BYTE* Cursor, BYTE* End, DWORD ChunkID, DWORD& ChunkLength )
+{
+	while( End - Cursor >= (INT)sizeof(FRiffChunkOld) )
+	{
+		DWORD Length = ReadWaveLE32( Cursor + STRUCT_OFFSET(FRiffChunkOld,ChunkLen) );
+		DWORD Available = End - Cursor - sizeof(FRiffChunkOld);
+		if( Length > Available )
+			return NULL;
+		if( ReadWaveLE32(Cursor) == ChunkID )
+		{
+			ChunkLength = Length;
+			return Cursor;
+		}
+		// The last chunk may lack its pad byte.
+		Cursor += sizeof(FRiffChunkOld) + Min( (Length + 1) & ~1u, Available );
+	}
+	return NULL;
+}
+#endif
+
 /*-----------------------------------------------------------------------------
 	USound implementation.
 -----------------------------------------------------------------------------*/
@@ -61,8 +152,8 @@ void FSoundData::Load()
 				//
 				// Important: Wave data ALWAYS padded to use 16-bit alignment even
 				// though the number of bytes in pWaveDataSize may be odd.	
-				UBOOL ReduceBits = ((Force8Bit) && (*WaveInfo.pBitsPerSample == 16));
-				UBOOL ReduceFreq = ((ForceHalve) && (*WaveInfo.pSamplesPerSec >= FreqThreshold));
+				UBOOL ReduceBits = ((Force8Bit) && (ReadWaveWord(WaveInfo.pBitsPerSample) == 16));
+				UBOOL ReduceFreq = ((ForceHalve) && (ReadWaveDword(WaveInfo.pSamplesPerSec) >= FreqThreshold));
 				if( ReduceBits && ReduceFreq )
 				{
 					// Convert 16-bit sample to 8 bit and halve the frequency too.
@@ -127,6 +218,11 @@ FLOAT FSoundData::GetPeriod()
 		__builtin_memcpy( &Channels, WaveInfo.pChannels, sizeof(INT) );
 		__builtin_memcpy( &BitsPerSample, WaveInfo.pBitsPerSample, sizeof(INT) );
 		__builtin_memcpy( &WaveDataSize, WaveInfo.pWaveDataSize, sizeof(INT) );
+#elif defined(PLATFORM_BIG_ENDIAN)
+		INT SPS = ReadWaveDword(WaveInfo.pSamplesPerSec);
+		INT Channels = ReadWaveWord(WaveInfo.pChannels);
+		INT BitsPerSample = ReadWaveWord(WaveInfo.pBitsPerSample);
+		INT WaveDataSize = ReadWaveDword(WaveInfo.pWaveDataSize);
 #else
 		INT SPS = *WaveInfo.pSamplesPerSec;
 		INT Channels = *WaveInfo.pChannels;
@@ -289,6 +385,56 @@ UBOOL FWaveModInfo::ReadWaveInfo( TArray<BYTE>& WavData )
 		
 	return 1;
 	unguard;
+#elif defined(PLATFORM_BIG_ENDIAN)
+	guard(FWaveModInfo::ReadWaveInfo);
+	SampleLoopsNum = 0;
+	pSampleLoop = NULL;
+	if( WavData.Num() < (INT)sizeof(FRiffWaveHeader) )
+		return 0;
+
+	BYTE* WaveStart = &WavData(0);
+	WaveDataEnd = WaveStart + WavData.Num();
+	if( ReadWaveLE32(WaveStart + STRUCT_OFFSET(FRiffWaveHeader,wID)) != mmioFOURCC('W','A','V','E') )
+		return 0;
+	pMasterSize = (DWORD*)(WaveStart + STRUCT_OFFSET(FRiffWaveHeader,ChunkLen));
+
+	DWORD ChunkLength = 0;
+	BYTE* FmtChunk = FindWaveChunk( WaveStart + sizeof(FRiffWaveHeader), WaveDataEnd, mmioFOURCC('f','m','t',' '), ChunkLength );
+	if( !FmtChunk || ChunkLength < STRUCT_OFFSET(FFormatChunk,wBitsPerSample) + sizeof(_WORD) )
+		return 0;
+	BYTE* FmtData = FmtChunk + sizeof(FRiffChunkOld);
+	pChannels       = (_WORD*)(FmtData + STRUCT_OFFSET(FFormatChunk,nChannels));
+	pSamplesPerSec  = (DWORD*)(FmtData + STRUCT_OFFSET(FFormatChunk,nSamplesPerSec));
+	pAvgBytesPerSec = (DWORD*)(FmtData + STRUCT_OFFSET(FFormatChunk,nAvgBytesPerSec));
+	pBlockAlign     = (_WORD*)(FmtData + STRUCT_OFFSET(FFormatChunk,nBlockAlign));
+	pBitsPerSample  = (_WORD*)(FmtData + STRUCT_OFFSET(FFormatChunk,wBitsPerSample));
+
+	BYTE* DataChunk = FindWaveChunk( WaveStart + sizeof(FRiffWaveHeader), WaveDataEnd, mmioFOURCC('d','a','t','a'), ChunkLength );
+	if( !DataChunk )
+		return 0;
+	SampleDataStart = DataChunk + sizeof(FRiffChunkOld);
+	pWaveDataSize   = (DWORD*)(DataChunk + STRUCT_OFFSET(FRiffChunkOld,ChunkLen));
+	SampleDataSize  = ChunkLength;
+	OldBitsPerSample = ReadWaveWord(pBitsPerSample);
+	SampleDataEnd   = SampleDataStart + SampleDataSize;
+	NewDataSize     = SampleDataSize;
+
+	BYTE* SampleChunk = FindWaveChunk( WaveStart + sizeof(FRiffWaveHeader), WaveDataEnd, mmioFOURCC('s','m','p','l'), ChunkLength );
+	if( SampleChunk )
+	{
+		BYTE* SampleChunkData = SampleChunk + sizeof(FRiffChunkOld);
+		if( ChunkLength >= sizeof(FSampleChunk) )
+		{
+			DWORD LoopCount = ReadWaveLE32( SampleChunkData + STRUCT_OFFSET(FSampleChunk,cSampleLoops) );
+			if( LoopCount <= (ChunkLength - sizeof(FSampleChunk)) / sizeof(FSampleLoop) )
+			{
+				SampleLoopsNum = (INT)LoopCount;
+				pSampleLoop = (FSampleLoop*)(SampleChunkData + sizeof(FSampleChunk));
+			}
+		}
+	}
+	return 1;
+	unguard;
 #else
 	guard(FWaveModInfo::ReadWaveInfo);
 	FFormatChunk* FmtChunk;
@@ -438,23 +584,25 @@ UBOOL FWaveModInfo::UpdateWaveData( TArray<BYTE>& WavData )
 		INT ChunkShrinkage = Pad16Bit(SampleDataSize)  - Pad16Bit(NewDataSize);
 
 		// Update sizes.
-		*pWaveDataSize  = NewDataSize;
-		*pMasterSize   -= ChunkShrinkage;
+		WriteWaveDword( pWaveDataSize, NewDataSize );
+		WriteWaveDword( pMasterSize, ReadWaveDword(pMasterSize) - ChunkShrinkage );
 
 		// Refresh all wave parameters depending on bit depth and/or sample rate.
-		*pBlockAlign    =  *pChannels * (*pBitsPerSample >> 3); // channels * Bytes per sample
-		*pAvgBytesPerSec = *pBlockAlign * *pSamplesPerSec; //sample rate * Block align
+		WriteWaveWord( pBlockAlign, ReadWaveWord(pChannels) * (ReadWaveWord(pBitsPerSample) >> 3) ); // channels * Bytes per sample
+		WriteWaveDword( pAvgBytesPerSec, ReadWaveWord(pBlockAlign) * ReadWaveDword(pSamplesPerSec) ); //sample rate * Block align
 
 		// Update 'smpl' chunk data also, if present.
-		if (SampleLoopsNum)
+		if (SampleLoopsNum && pSampleLoop)
 		{
-			FSampleLoop* pTempSampleLoop = pSampleLoop;
-			INT SampleDivisor = ( (SampleDataSize *  *pBitsPerSample) / (NewDataSize ) );
+			BYTE* pTempSampleLoop = (BYTE*)pSampleLoop;
+			INT SampleDivisor = ( (SampleDataSize * ReadWaveWord(pBitsPerSample)) / (NewDataSize ) );
 			for (INT SL = 0; SL<SampleLoopsNum; SL++)
 			{
-				pTempSampleLoop->dwStart = pTempSampleLoop->dwStart  * OldBitsPerSample / SampleDivisor;
-				pTempSampleLoop->dwEnd   = pTempSampleLoop->dwEnd  * OldBitsPerSample / SampleDivisor;
-				pTempSampleLoop++; // Next TempSampleLoop structure.
+				DWORD Start = ReadWaveLE32(pTempSampleLoop + STRUCT_OFFSET(FSampleLoop,dwStart));
+				DWORD End = ReadWaveLE32(pTempSampleLoop + STRUCT_OFFSET(FSampleLoop,dwEnd));
+				WriteWaveDword((DWORD*)(pTempSampleLoop + STRUCT_OFFSET(FSampleLoop,dwStart)), Start * OldBitsPerSample / SampleDivisor);
+				WriteWaveDword((DWORD*)(pTempSampleLoop + STRUCT_OFFSET(FSampleLoop,dwEnd)), End * OldBitsPerSample / SampleDivisor);
+				pTempSampleLoop += sizeof(FSampleLoop); // Next TempSampleLoop structure.
 			}	
 		}		
 			
@@ -503,14 +651,14 @@ void FWaveModInfo::HalveReduce16to8()
 
 	DWORD SampleBytes = SampleWords >> 1;
 
-	INT NextSample0 = (INT)((SWORD*) SampleDataStart)[0];
+	INT NextSample0 = ReadWaveSample16(SampleDataStart);
 	INT NextSample1,NextSample2;
 
 	BYTE* SampleData =  SampleDataStart;
 	for (DWORD T=0; T<SampleBytes; T++)
 	{
-		NextSample1 = (INT)((SWORD*)SampleData)[T*2];
-		NextSample2 = (INT)((SWORD*)SampleData)[T*2+1];
+		NextSample1 = ReadWaveSample16(SampleData + T*4);
+		NextSample2 = ReadWaveSample16(SampleData + T*4 + 2);
 		INT Filtered16BitSample = 32768*4 + NextSample0 + NextSample1 + NextSample1 + NextSample2;
 		NextSample0 = NextSample2;
 
@@ -528,8 +676,8 @@ void FWaveModInfo::HalveReduce16to8()
 
 	NewDataSize = SampleBytes;
 
-	*pBitsPerSample  = 8;
-	*pSamplesPerSec  = *pSamplesPerSec >> 1;
+	WriteWaveWord( pBitsPerSample, 8 );
+	WriteWaveDword( pSamplesPerSec, ReadWaveDword(pSamplesPerSec) >> 1 );
 
 	NoiseGate = true;
 	unguard;
@@ -550,7 +698,7 @@ void FWaveModInfo::Reduce16to8()
 	for (DWORD T=0; T<SampleBytes; T++)
 	{
 		// Error diffusion works in 16 bit resolution.
-		OrigValue = ErrorDiff + 32768 + (INT)((SWORD*)SampleData)[T];
+		OrigValue = ErrorDiff + 32768 + ReadWaveSample16(SampleData + T*2);
 		// Rounding: '+0.5', then mask off low 2 bits.
 		NewValue  = (OrigValue + 127 ) & 0xffffff00;  // + 128
 		if (NewValue > 0xff00) NewValue = 0xff00;
@@ -562,7 +710,7 @@ void FWaveModInfo::Reduce16to8()
 	}				
 
 	NewDataSize = SampleBytes;
-	*pBitsPerSample  = 8;
+	WriteWaveWord( pBitsPerSample, 8 );
 	NoiseGate = true;
 
 	unguard;
@@ -574,7 +722,7 @@ void FWaveModInfo::Reduce16to8()
 void FWaveModInfo::HalveData()
 {
 	guard(FWaveModInfo::HalveData);
-	if( *pBitsPerSample == 16)
+	if( ReadWaveWord(pBitsPerSample) == 16)
 	{						
 		DWORD SampleWords =  SampleDataSize >> 1;
 		INT OrigValue,NewValue;
@@ -582,14 +730,14 @@ void FWaveModInfo::HalveData()
 
 		DWORD ScaledSampleWords = SampleWords >> 1; 
 
-		INT NextSample0 = (INT)((SWORD*) SampleDataStart)[0];
+		INT NextSample0 = ReadWaveSample16(SampleDataStart);
 		INT NextSample1, NextSample2;
 
 		BYTE* SampleData =  SampleDataStart;
 		for (DWORD T=0; T<ScaledSampleWords; T++)
 		{
-			NextSample1 = (INT)((SWORD*)SampleData)[T*2];
-			NextSample2 = (INT)((SWORD*)SampleData)[T*2+1];
+			NextSample1 = ReadWaveSample16(SampleData + T*4);
+			NextSample2 = ReadWaveSample16(SampleData + T*4 + 2);
 			INT Filtered18BitSample = 32768*4 + NextSample0 + NextSample1 + NextSample1 + NextSample2;
 			NextSample0 = NextSample2;
 
@@ -598,13 +746,13 @@ void FWaveModInfo::HalveData()
 			// Rounding: '+0.5', then mask off low 2 bits.
 			NewValue  = (OrigValue + 2) & 0x3fffc;
 			if (NewValue > 0x3fffc) NewValue = 0x3fffc;
-			((SWORD*)SampleData)[T] = (NewValue >> 2) - 32768;  // Output SWORD.
+			WriteWaveSample16( SampleData + T*2, (SWORD)((NewValue >> 2) - 32768) );  // Output SWORD.
 			ErrorDiff = OrigValue - NewValue; // Error cycles back into input.
 		}				
 		NewDataSize = (ScaledSampleWords * 2);
-		*pSamplesPerSec  = *pSamplesPerSec >> 1;
+		WriteWaveDword( pSamplesPerSec, ReadWaveDword(pSamplesPerSec) >> 1 );
 	}
-	else if( *pBitsPerSample == 8 )
+	else if( ReadWaveWord(pBitsPerSample) == 8 )
 	{									
 		INT OrigValue,NewValue;
 		INT ErrorDiff = 0;
@@ -631,7 +779,7 @@ void FWaveModInfo::HalveData()
 			ErrorDiff = OrigValue - NewValue;		// Error cycles back into input.
 		}				
 		NewDataSize = SampleBytes; 
-		*pSamplesPerSec  = *pSamplesPerSec >> 1;
+		WriteWaveDword( pSamplesPerSec, ReadWaveDword(pSamplesPerSec) >> 1 );
 	}
 	unguard;
 }
@@ -644,14 +792,14 @@ void FWaveModInfo::NoiseGateFilter()
 	guard(FWaveModInfo::NoiseGateFilter);
 
 	BYTE* SampleData  =  SampleDataStart;
-	INT   SampleBytes = *pWaveDataSize; 
-	INT	  MinBlankSize = 860 * ((*pSamplesPerSec)/11025); // 600-800...
+	INT   SampleBytes = ReadWaveDword(pWaveDataSize); 
+	INT	  MinBlankSize = 860 * (ReadWaveDword(pSamplesPerSec)/11025); // 600-800...
 
 	// Threshold sound amplitude. About 18 seems OK.
 	INT Amplitude	 = 18;
 
 	// Ignore any over-threshold signals if under this size. ( 32 ?)
-	INT GlitchSize	 = 32 * ((*pSamplesPerSec)/11025);
+	INT GlitchSize	 = 32 * (ReadWaveDword(pSamplesPerSec)/11025);
 	INT StartSilence =  0;
 	INT EndSilence	 =  0;
 	INT LastErased   = -1;
@@ -711,7 +859,7 @@ void UMusic::Serialize( FArchive& Ar )
 	Ar << FileType;
 	if( Ar.IsLoading() || Ar.IsSaving() )
 	{
-#ifdef PLATFORM_LOW_MEMORY
+#if defined(PLATFORM_LOW_MEMORY) && !defined(PLATFORM_WII)
 		// Low memory: read the seek position and skip the data
 		if( Ar.IsLoading() && Ar.Ver() > 61 )
 		{

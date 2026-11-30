@@ -36,7 +36,9 @@ run() {
 		# Runs the DOL until its exit line or the timeout.
 		start() {
 			: > "$OUT/dolphin.log"
-			dolphin-emu-nogui -p headless -u $U -C "Dolphin.DSP.Backend=No Audio Output" \n				-C Dolphin.Core.FallbackRegion=$REGION "$@" \n				-e /src/build/wii-video-test/boot.dol > "$OUT/dolphin.log" 2>&1 &
+			dolphin-emu-nogui -p headless -u $U -C "Dolphin.DSP.Backend=No Audio Output" \
+				-C Dolphin.Core.FallbackRegion=$REGION "$@" \
+				-e /src/build/wii-video-test/boot.dol > "$OUT/dolphin.log" 2>&1 &
 			PID=$!
 			T=0
 			while [ "$T" -lt "$TIMEOUT" ] && kill -0 "$PID" 2>/dev/null && ! grep -q "UT99Wii: exit" "$OUT/dolphin.log"; do
@@ -46,8 +48,10 @@ run() {
 			kill -9 "$PID" 2>/dev/null
 			wait "$PID" 2>/dev/null
 		}
-		# Dolphin ignores -C for SYSCONF, so a first run writes the file and the flags are patched in.
+		# Dolphin ignores -C for SYSCONF, so the flags are patched in its file.
+		# The first run can leave it incomplete and the next one then rewrites it, so seed twice.
 		SYSCONF=$U/Wii/shared2/sys/SYSCONF
+		start -C Dolphin.Core.GFXBackend=Null
 		start -C Dolphin.Core.GFXBackend=Null
 		for KV in PGS=$3 E60=$4 AR=$5; do
 			KEY=IPL.${KV%=*}
@@ -55,7 +59,9 @@ run() {
 			[ -n "$POS" ] || { echo "no $KEY in SYSCONF" > "$OUT/dolphin.log"; exit 0; }
 			printf "\00${KV#*=}" | dd of=$SYSCONF bs=1 seek=$((POS+${#KEY})) conv=notrunc 2>/dev/null
 		done
-		start -C Dolphin.Core.GFXBackend=Vulkan \n			-C Dolphin.Movie.DumpFrames=True -C Dolphin.Movie.DumpFramesSilent=True \n			-C Graphics.Settings.DumpFramesAsImages=True
+		start -C Dolphin.Core.GFXBackend=Vulkan \
+			-C Dolphin.Movie.DumpFrames=True -C Dolphin.Movie.DumpFramesSilent=True \
+			-C Graphics.Settings.DumpFramesAsImages=True
 		# Frame 60 is in the vsync batch, 150 in the safe area batch.
 		for N in 60 150; do cp $U/Dump/Frames/framedump_$N.png "$OUT/" 2>/dev/null; done
 		true

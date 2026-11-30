@@ -216,6 +216,10 @@ CORE_API FString appGetGMTRef();
 
 CORE_API const TCHAR* appCmdLine();
 CORE_API const TCHAR* appBaseDir();
+#ifdef PLATFORM_WII
+CORE_API UBOOL appSetBaseDir( const char* InBaseDir );
+CORE_API extern void (*GWiiForceExit)();
+#endif
 CORE_API const TCHAR* appPackage();
 CORE_API const TCHAR* appComputerName();
 CORE_API const TCHAR* appUserName();

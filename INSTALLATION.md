@@ -77,7 +77,7 @@ Step 1 needs a loader that gives the DOL path, such as the Homebrew Channel. Ste
 The game writes these files to `apps/ut99wii/System/`:
 
 - `UnrealTournament.ini` and `User.ini`: settings and control bindings.
-- `ut99wii.log`: log file. Debug build only.
+- `ut99wii.log`: log file. Only in a build with the CMake option `-DUT99WII_LOG_FILE=ON`.
 
 ## Launch the game
 

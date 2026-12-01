@@ -7,7 +7,7 @@ target_include_directories(${PROJECT_NAME}
   ${CMAKE_CURRENT_SOURCE_DIR}/Inc
 )
 
-target_link_libraries(${PROJECT_NAME} Engine Core)
+target_link_libraries(${PROJECT_NAME} Engine Core xmplite)
 target_compile_definitions(${PROJECT_NAME} PRIVATE WIIDRV_EXPORTS UPACKAGE_NAME=${PROJECT_NAME})
 
 if(UT99WII_DRV_TEST)

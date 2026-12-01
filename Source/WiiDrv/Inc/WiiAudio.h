@@ -30,6 +30,13 @@ struct FWiiAudioStats
 	DWORD PeakRight;
 	QWORD SumSquaresLeft;
 	QWORD SumSquaresRight;
+	DWORD MusicMaxRenderMicroseconds;
+	QWORD MusicTotalRenderMicroseconds;
+	DWORD MusicPeak;
+	DWORD MusicClippedSamples;
+	QWORD MusicSumSquares;
+	QWORD MusicRawSumSquares;
+	INT MusicOrder;
 };
 
 typedef DWORD FWiiAudioHandle;
@@ -43,6 +50,12 @@ WIIDRV_API void WiiAudioStop( FWiiAudioHandle Handle );
 WIIDRV_API UBOOL WiiAudioFinished( FWiiAudioHandle Handle );
 WIIDRV_API void WiiAudioStopSample( const FWiiAudioSample* Sample );
 WIIDRV_API void WiiAudioStopAll();
+WIIDRV_API void* WiiAudioMusicLoad( const void* Data, INT Size );
+WIIDRV_API UBOOL WiiAudioMusicGetInfo( void* Context, INT& Channels, INT& Orders, INT& HigherOrder, INT& LastOrder );
+WIIDRV_API UBOOL WiiAudioMusicPlay( void* Context, INT Order );
+WIIDRV_API void WiiAudioMusicStop( void* Context );
+WIIDRV_API void WiiAudioMusicSetGain( INT Gain );
+WIIDRV_API void WiiAudioMusicUnload( void* Context );
 
 #ifdef UT99WII_AUDIO_TEST
 WIIDRV_API void WiiAudioResetStats();
@@ -61,6 +74,10 @@ public:
 	INT Channels;
 	BYTE SoundVolume;
 	BYTE MusicVolume;
+	UMusic* CurrentMusic;
+	BYTE CurrentSection;
+	FLOAT MusicFade;
+	DOUBLE LastTime;
 	FLOAT AmbientFactor;
 	FLOAT DopplerSpeed;
 

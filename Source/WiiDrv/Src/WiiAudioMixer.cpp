@@ -7,6 +7,7 @@
 #include <ogc/mutex.h>
 #include <ogc/semaphore.h>
 #include <string.h>
+#include <xmp.h>
 
 // One ASND tick reads 1024 frames, so each tick reads exactly one block of the ring.
 static const INT WiiAudioBlockFrames = 1024;
@@ -51,6 +52,14 @@ static mutex_t WiiAudioMutex;
 static sem_t WiiAudioSemaphore;
 static lwp_t WiiAudioThread;
 static INT WiiAudioLimiterGain = WiiAudioUnityGain;
+static xmp_context WiiAudioMusicContext = NULL;
+static struct xmp_frame_info WiiAudioMusicFrameInfo;
+static INT WiiAudioMusicFrameOffset = 0;
+static INT WiiAudioMusicFrameCount = 0;
+static INT WiiAudioMusicGain = 0;
+static INT WiiAudioMusicTargetGain = 0;
+static INT WiiAudioMusicOrder = -1;
+static UBOOL WiiAudioMusicPlaying = 0;
 
 #ifdef UT99WII_AUDIO_TEST
 static FWiiAudioStats WiiAudioStatistics;
@@ -164,6 +173,69 @@ static void WiiAudioMixVoice( FWiiMixerVoice& Voice )
 		Voice.Active = 0;
 }
 
+static void WiiAudioMixMusic()
+{
+	if( !WiiAudioMusicContext || !WiiAudioMusicPlaying )
+		return;
+	if( WiiAudioMusicGain==0 && WiiAudioMusicTargetGain==0 )
+		return;
+
+#ifdef UT99WII_AUDIO_TEST
+	u64 StartTime = gettime();
+#endif
+	INT Gain = WiiAudioMusicGain;
+	INT TargetGain = WiiAudioMusicTargetGain;
+	INT GainDelta = TargetGain-Gain;
+	INT Written = 0;
+	while( Written < WiiAudioBlockFrames )
+	{
+		if( WiiAudioMusicFrameOffset >= WiiAudioMusicFrameCount )
+		{
+			WiiAudioMusicFrameOffset = WiiAudioMusicFrameCount = 0;
+			if( !xmp_play_frame(WiiAudioMusicContext) )
+			{
+				xmp_get_frame_info( WiiAudioMusicContext, &WiiAudioMusicFrameInfo );
+				WiiAudioMusicFrameCount = WiiAudioMusicFrameInfo.buffer_size/(INT)(2*sizeof(SWORD));
+				WiiAudioMusicOrder = WiiAudioMusicFrameInfo.pos;
+			}
+			if( WiiAudioMusicFrameCount<=0 )
+			{
+				WiiAudioMusicFrameCount = 0;
+				WiiAudioMusicPlaying = 0;
+				break;
+			}
+		}
+		INT Count = Min( WiiAudioBlockFrames-Written, WiiAudioMusicFrameCount-WiiAudioMusicFrameOffset );
+		const SWORD* Source = (const SWORD*)WiiAudioMusicFrameInfo.buffer + WiiAudioMusicFrameOffset*2;
+		INT* Out = WiiAudioAccumulator + Written*2;
+		for( INT i=0; i<Count; ++i )
+		{
+			INT FrameGain = Gain + ((GainDelta*(Written+i+1)) >> 10);
+			// 14, not 15: the player output is at half level (XMP_PLAYER_AMP).
+			INT Left = (Source[i*2]*FrameGain) >> 14;
+			INT Right = (Source[i*2+1]*FrameGain) >> 14;
+			Out[i*2] += Left;
+			Out[i*2+1] += Right;
+#ifdef UT99WII_AUDIO_TEST
+			WiiAudioStatistics.MusicPeak = Max( WiiAudioStatistics.MusicPeak, (DWORD)Max(Abs(Left),Abs(Right)) );
+			WiiAudioStatistics.MusicSumSquares += (SQWORD)Left*Left + (SQWORD)Right*Right;
+			WiiAudioStatistics.MusicRawSumSquares += (SQWORD)Source[i*2]*Source[i*2] + (SQWORD)Source[i*2+1]*Source[i*2+1];
+			WiiAudioStatistics.MusicClippedSamples += Abs((INT)Source[i*2])>=32767;
+			WiiAudioStatistics.MusicClippedSamples += Abs((INT)Source[i*2+1])>=32767;
+#endif
+		}
+		WiiAudioMusicFrameOffset += Count;
+		Written += Count;
+	}
+	WiiAudioMusicGain = TargetGain;
+#ifdef UT99WII_AUDIO_TEST
+	DWORD RenderTime = (DWORD)ticks_to_microsecs(gettime()-StartTime);
+	WiiAudioStatistics.MusicMaxRenderMicroseconds = Max( WiiAudioStatistics.MusicMaxRenderMicroseconds, RenderTime );
+	WiiAudioStatistics.MusicTotalRenderMicroseconds += RenderTime;
+	WiiAudioStatistics.MusicOrder = WiiAudioMusicOrder;
+#endif
+}
+
 static void WiiAudioMixBlock( SWORD* Output )
 {
 #ifdef UT99WII_AUDIO_TEST
@@ -173,6 +245,7 @@ static void WiiAudioMixBlock( SWORD* Output )
 	for( INT i=0; i<WII_AUDIO_VOICES; ++i )
 		if( WiiAudioVoices[i].Active )
 			WiiAudioMixVoice( WiiAudioVoices[i] );
+	WiiAudioMixMusic();
 
 	INT Targets[WiiAudioLimiterSteps+1];
 	for( INT i=0; i<WiiAudioLimiterSteps; ++i )
@@ -417,6 +490,123 @@ void WiiAudioStopAll()
 	WiiAudioUnlock();
 }
 
+void* WiiAudioMusicLoad( const void* Data, INT Size )
+{
+	if( !Data || Size<=0 )
+		return NULL;
+	xmp_context Context = xmp_create_context();
+	if( !Context )
+		return NULL;
+	(void)xmp_set_player( Context, XMP_PLAYER_VOICES, XMP_MAX_CHANNELS );
+	if( xmp_load_module_from_memory(Context,Data,(long)Size)<0
+	|| xmp_start_player(Context,48000,0)<0 )
+	{
+		xmp_free_context( Context );
+		return NULL;
+	}
+	return (void*)Context;
+}
+
+UBOOL WiiAudioMusicGetInfo( void* OpaqueContext, INT& Channels, INT& Orders, INT& HigherOrder, INT& LastOrder )
+{
+	if( !OpaqueContext )
+		return 0;
+	struct xmp_module_info Info;
+	WiiAudioLock();
+	xmp_get_module_info( (xmp_context)OpaqueContext, &Info );
+	if( !Info.mod )
+	{
+		WiiAudioUnlock();
+		return 0;
+	}
+	Channels = Info.mod->chn;
+	Orders = Info.mod->len;
+	HigherOrder = -1;
+	LastOrder = -1;
+	for( INT i=Info.mod->len-1; i>=0; --i )
+		if( Info.mod->xxo[i] < Info.mod->pat )
+		{
+			LastOrder = i;
+			break;
+		}
+	for( INT i=1; i<Info.mod->len; ++i )
+		if( Info.mod->xxo[i] < Info.mod->pat )
+		{
+			HigherOrder = i;
+			break;
+		}
+	WiiAudioUnlock();
+	return LastOrder>=0;
+}
+
+UBOOL WiiAudioMusicPlay( void* OpaqueContext, INT Order )
+{
+	if( !OpaqueContext )
+		return 0;
+	xmp_context Context = (xmp_context)OpaqueContext;
+	UBOOL Result = 0;
+	WiiAudioLock();
+	struct xmp_module_info Info;
+	xmp_get_module_info( Context, &Info );
+	if( Info.mod && Order>=0 && Order<Info.mod->len && Info.mod->xxo[Order]!=XMP_MARK_END
+	&& (!WiiAudioMusicContext || WiiAudioMusicContext==Context) )
+	{
+		// A new player cuts the old notes and also restarts the order that plays now.
+		WiiAudioMusicPlaying = 0;
+		WiiAudioMusicFrameOffset = WiiAudioMusicFrameCount = 0;
+		// Half level leaves headroom for loud songs, so that the limiter acts and not the player clamp.
+		if( !xmp_start_player(Context,48000,0) && !xmp_set_player(Context,XMP_PLAYER_AMP,0) && (Order==0 || xmp_set_position(Context,Order)>=Order) )
+		{
+			WiiAudioMusicContext = Context;
+			WiiAudioMusicOrder = Order;
+			WiiAudioMusicPlaying = 1;
+			Result = 1;
+		}
+	}
+	WiiAudioUnlock();
+	return Result;
+}
+
+void WiiAudioMusicStop( void* OpaqueContext )
+{
+	if( !OpaqueContext )
+		return;
+	WiiAudioLock();
+	if( WiiAudioMusicContext==(xmp_context)OpaqueContext )
+	{
+		WiiAudioMusicPlaying = 0;
+		WiiAudioMusicFrameOffset = WiiAudioMusicFrameCount = 0;
+		WiiAudioMusicOrder = 255;
+		WiiAudioMusicGain = WiiAudioMusicTargetGain = 0;
+	}
+	WiiAudioUnlock();
+}
+
+void WiiAudioMusicSetGain( INT Gain )
+{
+	WiiAudioLock();
+	WiiAudioMusicTargetGain = Clamp( Gain, 0, WiiAudioUnityGain );
+	WiiAudioUnlock();
+}
+
+void WiiAudioMusicUnload( void* OpaqueContext )
+{
+	if( !OpaqueContext )
+		return;
+	xmp_context Context = (xmp_context)OpaqueContext;
+	WiiAudioLock();
+	if( WiiAudioMusicContext==Context )
+	{
+		WiiAudioMusicContext = NULL;
+		WiiAudioMusicPlaying = 0;
+		WiiAudioMusicFrameOffset = WiiAudioMusicFrameCount = 0;
+		WiiAudioMusicOrder = -1;
+		WiiAudioMusicGain = WiiAudioMusicTargetGain = 0;
+	}
+	WiiAudioUnlock();
+	xmp_free_context( Context );
+}
+
 #ifdef UT99WII_AUDIO_TEST
 void WiiAudioResetStats()
 {
@@ -429,6 +619,7 @@ void WiiAudioGetStats( FWiiAudioStats& Stats )
 {
 	WiiAudioLock();
 	Stats = WiiAudioStatistics;
+	Stats.MusicOrder = WiiAudioMusicOrder;
 	WiiAudioUnlock();
 }
 #endif

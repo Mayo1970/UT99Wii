@@ -360,6 +360,7 @@ if(BUILD_UNREALTOURNAMENT)
 endif()
 
 if(PLATFORM_WII)
+  add_subdirectory(libxmp-lite)
   add_subdirectory(WiiDrv)
   list(APPEND INSTALL_TARGETS WiiDrv)
   add_subdirectory(GXDrv)

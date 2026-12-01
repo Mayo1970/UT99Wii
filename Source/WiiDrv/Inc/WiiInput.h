@@ -125,6 +125,7 @@ void WiiInputSetTestOverride( FWiiRawPads* Raw );
 void WiiInputTestClearEvents();
 UBOOL WiiInputTestWasSent( INT Key, EInputAction Action );
 FLOAT WiiInputTestLastDelta( INT Key, EInputAction Action );
+INT WiiInputTestEventCount( INT Key, EInputAction Action );
 #endif
 
 #endif

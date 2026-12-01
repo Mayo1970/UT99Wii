@@ -3,9 +3,12 @@
 #include "UnCon.h"
 #include "WiiDrv.h"
 #include "WiiInput.h"
+#include "WiiUSBInput.h"
 
 #include <wiiuse/wpad.h>
 #include <ogc/pad.h>
+#include <gctypes.h>
+#include <wiikeyboard/keyboard.h>
 #include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
@@ -87,6 +90,39 @@ enum EWiiInputTestStage
 	INPUT_NUNCHUK_GONE,
 	INPUT_UNPLUG_PAD_HELD,
 	INPUT_UNPLUG_PAD_GONE,
+	INPUT_USB_W_PRESS,
+	INPUT_USB_W_RELEASE,
+	INPUT_USB_SPACE_PRESS,
+	INPUT_USB_SPACE_RELEASE,
+	INPUT_USB_DIGIT,
+	INPUT_USB_SHIFT_BOTH,
+	INPUT_USB_SHIFT_ONE_RELEASE,
+	INPUT_USB_SHIFT_LAST_RELEASE,
+	INPUT_USB_TALK,
+	INPUT_USB_CHAT,
+	INPUT_USB_BACKSPACE,
+	INPUT_USB_REPEAT,
+	INPUT_USB_ESCAPE,
+	INPUT_USB_UWINDOW_OPEN,
+	INPUT_USB_UWINDOW_MOUSE,
+	INPUT_USB_UWINDOW_TEXT,
+	INPUT_USB_UWINDOW_ENTER,
+	INPUT_USB_UWINDOW_CLOSE,
+	INPUT_USB_TYPING_OPEN,
+	INPUT_USB_TYPING_MOUSE,
+	INPUT_USB_TYPING_CLOSE,
+	INPUT_USB_V_PRESS,
+	INPUT_USB_V_MODE,
+	INPUT_USB_V_RELEASE,
+	INPUT_USB_MOUSE_GAME,
+	INPUT_USB_MOUSE_FIRE,
+	INPUT_USB_MOUSE_RELEASE,
+	INPUT_USB_MOUSE_CLICK,
+	INPUT_USB_MOUSE_WHEEL,
+	INPUT_USB_KEYBOARD_HELD,
+	INPUT_USB_KEYBOARD_GONE,
+	INPUT_USB_SHARED_ESCAPE,
+	INPUT_USB_SHARED_ESCAPE_RELEASE,
 	INPUT_FINISHED
 };
 
@@ -107,6 +143,7 @@ static INT GInputTestStageStartPitch = 0;
 static INT GInputTestIRBaseYaw = 0;
 static FLOAT GInputTestMenuMouseX = 0.f;
 static UBOOL GInputTestInvertBefore = 0;
+static INT GInputTestUSBRepeatLength = 0;
 
 static void WiiInputTestCheck( const char* Name, UBOOL Passed, const char* Detail )
 {
@@ -226,6 +263,149 @@ static void WiiInputTestSetPolling( UBOOL Value )
 		}
 }
 
+static INT WiiInputTestStringLength( UObject* Object, const TCHAR* Name )
+{
+	if( !Object )
+		return -1;
+	for( TFieldIterator<UStrProperty> It(Object->GetClass()); It; ++It )
+		if( appStricmp(It->GetName(),Name)==0 )
+			return (*(FString*)((BYTE*)Object+It->Offset)).Len();
+	return -1;
+}
+
+static UBOOL WiiInputTestStringStartsWith( UObject* Object, const TCHAR* Name, const TCHAR* Prefix )
+{
+	if( !Object )
+		return 0;
+	for( TFieldIterator<UStrProperty> It(Object->GetClass()); It; ++It )
+		if( appStricmp(It->GetName(),Name)==0 )
+		{
+			return appStrnicmp( **(FString*)((BYTE*)Object+It->Offset), Prefix, appStrlen(Prefix) )==0;
+		}
+	return 0;
+}
+
+static UBOOL WiiInputTestStringEquals( UObject* Object, const TCHAR* Name, const TCHAR* Expected )
+{
+	if( !Object )
+		return 0;
+	for( TFieldIterator<UStrProperty> It(Object->GetClass()); It; ++It )
+		if( appStricmp(It->GetName(),Name)==0 )
+		{
+			FString Value = *(FString*)((BYTE*)Object+It->Offset);
+			return appStricmp( *Value, Expected )==0;
+		}
+	return 0;
+}
+
+static UObject* WiiInputTestObjectProperty( UObject* Object, const TCHAR* Name )
+{
+	if( !Object )
+		return NULL;
+	for( TFieldIterator<UObjectProperty> It(Object->GetClass()); It; ++It )
+		if( appStricmp(It->GetName(),Name)==0 )
+			return *(UObject**)((BYTE*)Object+It->Offset);
+	return NULL;
+}
+
+static UBOOL WiiInputTestConsoleEditValueEquals( const TCHAR* Expected )
+{
+	for( FObjectIterator It; It; ++It )
+	{
+		UObject* Object = *It;
+		if( appStricmp(Object->GetClass()->GetName(),TEXT("UWindowConsoleClientWindow"))!=0 )
+			continue;
+		UObject* EditControl = WiiInputTestObjectProperty( Object, TEXT("EditControl") );
+		UObject* EditBox = WiiInputTestObjectProperty( EditControl, TEXT("EditBox") );
+		if( WiiInputTestStringEquals(EditBox,TEXT("Value"),Expected) )
+			return 1;
+	}
+	return 0;
+}
+
+static UBOOL WiiInputTestConsoleBool( UConsole* Console, const TCHAR* Name )
+{
+	if( !Console )
+		return 0;
+	for( TFieldIterator<UBoolProperty> It(Console->GetClass()); It; ++It )
+		if( appStricmp(It->GetName(),Name)==0 )
+			return (*(BITFIELD*)((BYTE*)Console+It->Offset)&It->BitMask)!=0;
+	return 0;
+}
+
+static FLOAT WiiInputTestClassFloat( const TCHAR* ClassName, const TCHAR* PropertyName )
+{
+	UClass* Class = UObject::StaticLoadClass( UObject::StaticClass(), NULL, ClassName, NULL, LOAD_NoWarn, NULL );
+	UObject* Defaults = Class ? Class->GetDefaultObject() : NULL;
+	if( !Defaults )
+		return 0.f;
+	for( TFieldIterator<UFloatProperty> It(Defaults->GetClass()); It; ++It )
+		if( appStricmp(It->GetName(),PropertyName)==0 )
+			return *(FLOAT*)((BYTE*)Defaults+It->Offset);
+	return 0.f;
+}
+
+static void WiiInputTestPushUSB( BYTE Type, BYTE KeyCode, _WORD Symbol, _WORD Modifiers, BYTE Buttons, INT DX, INT DY, INT DZ )
+{
+	FWiiUSBEvent Event;
+	Event.Type = Type;
+	Event.KeyCode = KeyCode;
+	Event.Symbol = Symbol;
+	Event.Modifiers = Modifiers;
+	Event.Buttons = Buttons;
+	Event.DX = DX;
+	Event.DY = DY;
+	Event.DZ = DZ;
+	WiiUSBInputTestPush( Event );
+}
+
+static void WiiInputTestPushUSBKey( UBOOL Press, BYTE KeyCode, _WORD Symbol, _WORD Modifiers )
+{
+	WiiInputTestPushUSB( Press ? KEY_PRESS : KEY_RELEASE, KeyCode, Press ? Symbol : 0, Modifiers, 0, 0, 0, 0 );
+}
+
+static BYTE WiiInputTestUSBKeyCode( TCHAR Character )
+{
+	if( Character>='a' && Character<='z' )
+		return 4 + (Character-'a');
+	if( Character>='A' && Character<='Z' )
+		return 4 + (Character-'A');
+	if( Character>='1' && Character<='9' )
+		return 30 + (Character-'1');
+	if( Character=='0' )
+		return 39;
+	switch( Character )
+	{
+		case ' ': return 44;
+		case '-': return 45;
+		case '=': return 46;
+		case '[': return 47;
+		case ']': return 48;
+		case '\\': return 49;
+		case ';': return 51;
+		case '\'': return 52;
+		case '`': return 53;
+		case ',': return 54;
+		case '.': return 55;
+		case '/': return 56;
+	}
+	return 0;
+}
+
+static void WiiInputTestPushUSBText( const TCHAR* Text )
+{
+	for( INT Index=0; Text[Index]; ++Index )
+	{
+		TCHAR Character = Text[Index];
+		BYTE KeyCode = WiiInputTestUSBKeyCode( Character );
+		if( !KeyCode )
+			continue;
+		_WORD Modifiers = Character>='A' && Character<='Z' ? MOD_SHIFT_L : 0;
+		WiiInputTestPushUSBKey( 1, KeyCode, (_WORD)Character, Modifiers );
+		WiiInputTestPushUSBKey( 0, KeyCode, 0, Modifiers );
+	}
+}
+
 static void WiiInputTestPureChecks()
 {
 	FWiiRawPads Raw;
@@ -274,6 +454,33 @@ static void WiiInputTestPureChecks()
 	WiiInputTestCheck( "IR invert pitch", WiiInputTestRotDelta(0,Pitch)<0, "invert did not flip the pitch offset" );
 
 	WiiInputTestCheck( "IR dead zone", WiiInputScaleIRMouseDelta(60.f,80.f,0.15f,25.f)==0 && WiiInputScaleIRMouseDelta(81.f,80.f,0.15f,25.f)==12, "IR mouse delta did not respect the dead zone" );
+
+	UBOOL Letters = 1;
+	for( BYTE KeyCode=4; KeyCode<=29; ++KeyCode )
+		Letters &= WiiUSBKeyToInput(KeyCode,0)==IK_A+(KeyCode-4);
+	WiiInputTestCheck( "USB HID A-Z mapping", Letters, "a letter HID usage mapped to the wrong EInputKey" );
+	UBOOL Digits = 1;
+	for( BYTE KeyCode=30; KeyCode<=38; ++KeyCode )
+		Digits &= WiiUSBKeyToInput(KeyCode,0)==IK_1+(KeyCode-30);
+	Digits &= WiiUSBKeyToInput(39,0)==IK_0;
+	WiiInputTestCheck( "USB HID 1-0 mapping", Digits, "a digit HID usage mapped to the wrong EInputKey" );
+	UBOOL KeypadNumeric = 1;
+	for( BYTE KeyCode=89; KeyCode<=97; ++KeyCode )
+		KeypadNumeric &= WiiUSBKeyToInput(KeyCode,MOD_NUMLOCK)==IK_NumPad1+(KeyCode-89);
+	KeypadNumeric &= WiiUSBKeyToInput(98,MOD_NUMLOCK)==IK_NumPad0;
+	KeypadNumeric &= WiiUSBKeyToInput(99,MOD_NUMLOCK)==IK_NumPadPeriod;
+	WiiInputTestCheck( "USB keypad with NumLock", KeypadNumeric, "NumLock did not select keypad digits" );
+	UBOOL KeypadNavigation = WiiUSBKeyToInput(89,0)==IK_End && WiiUSBKeyToInput(90,0)==IK_Down
+		&& WiiUSBKeyToInput(91,0)==IK_PageDown && WiiUSBKeyToInput(92,0)==IK_Left && WiiUSBKeyToInput(93,0)==0
+		&& WiiUSBKeyToInput(94,0)==IK_Right && WiiUSBKeyToInput(95,0)==IK_Home && WiiUSBKeyToInput(96,0)==IK_Up
+		&& WiiUSBKeyToInput(97,0)==IK_PageUp && WiiUSBKeyToInput(98,0)==IK_Insert && WiiUSBKeyToInput(99,0)==IK_Delete
+		&& WiiUSBKeyToInput(89,MOD_NUMLOCK|MOD_SHIFT_L)==IK_End;
+	WiiInputTestCheck( "USB keypad navigation", KeypadNavigation, "NumLock off or shifted keypad did not act as navigation" );
+	WiiInputTestCheck( "USB control character suppression", WiiUSBKeyToChar('x',MOD_ANYCONTROL)==0 && WiiUSBKeyToChar('x',MOD_ANYMETA)==0, "Ctrl or Meta did not suppress text" );
+	WiiInputTestCheck( "USB AltGr printable character", WiiUSBKeyToChar(0xe9,MOD_ANYCONTROL|MOD_MODESHIFT)==0xe9, "AltGr did not preserve the translated character" );
+	WiiInputTestCheck( "USB keypad text symbols", WiiUSBKeyToChar(0xf231,0)=='1' && WiiUSBKeyToChar(0xf22a,0)=='*'
+		&& WiiUSBKeyToChar(0xf23d,0)=='=' && WiiUSBKeyToChar(0xf220,0)==' ', "keypad keysym was not converted to ASCII" );
+	WiiInputTestCheck( "USB unknown key mapping", WiiUSBKeyToInput(250,0)==0 && WiiUSBKeyToChar(0xf500,0)==0, "unknown key or void keysym was not ignored" );
 }
 
 static void WiiInputTestConfigureStage( UEngine* Engine, EWiiInputTestStage Stage )
@@ -428,6 +635,57 @@ static void WiiInputTestConfigureStage( UEngine* Engine, EWiiInputTestStage Stag
 		case INPUT_NUNCHUK_HELD: WiiInputTestSetWpad(0,WII_EXP_NUNCHUK,WPAD_NUNCHUK_BUTTON_C); break;
 		case INPUT_UNPLUG_PAD_HELD: WiiInputTestSetPad(0,PAD_TRIGGER_R); GInputTestRaw.PAD[0].TriggerR=150; break;
 		case INPUT_NUNCHUK_GONE: WiiInputTestSetWpad(0,WII_EXP_NONE,0); break;
+		case INPUT_USB_W_PRESS: WiiInputTestPushUSBKey(1,26,'w',0); break;
+		case INPUT_USB_W_RELEASE: WiiInputTestPushUSBKey(0,26,0,0); break;
+		case INPUT_USB_SPACE_PRESS: WiiInputTestPushUSBKey(1,44,' ',0); break;
+		case INPUT_USB_SPACE_RELEASE: WiiInputTestPushUSBKey(0,44,0,0); break;
+		case INPUT_USB_DIGIT: WiiInputTestPushUSBKey(1,30,'1',0); WiiInputTestPushUSBKey(0,30,0,0); break;
+		case INPUT_USB_SHIFT_BOTH: WiiInputTestPushUSBKey(1,225,0,0); WiiInputTestPushUSBKey(1,229,0,0); break;
+		case INPUT_USB_SHIFT_ONE_RELEASE: WiiInputTestPushUSBKey(0,225,0,0); break;
+		case INPUT_USB_SHIFT_LAST_RELEASE: WiiInputTestPushUSBKey(0,229,0,0); break;
+		case INPUT_USB_TALK: WiiInputTestPushUSBKey(1,23,'t',0); WiiInputTestPushUSBKey(0,23,0,0); break;
+		case INPUT_USB_CHAT:
+			WiiInputTestPushUSBKey(1,11,'h',0); WiiInputTestPushUSBKey(0,11,0,0);
+			WiiInputTestPushUSBKey(1,12,'i',0); WiiInputTestPushUSBKey(0,12,0,0);
+			break;
+		case INPUT_USB_BACKSPACE: WiiInputTestPushUSBKey(1,42,0,0); WiiInputTestPushUSBKey(0,42,0,0); break;
+		case INPUT_USB_REPEAT: WiiInputTestPushUSBKey(1,4,'a',0); break;
+		case INPUT_USB_ESCAPE: WiiInputTestPushUSBKey(0,4,0,0); WiiInputTestPushUSBKey(1,41,0,0); WiiInputTestPushUSBKey(0,41,0,0); break;
+		case INPUT_USB_UWINDOW_OPEN: WiiInputTestPushUSBKey(1,53,'`',0); WiiInputTestPushUSBKey(0,53,0,0); break;
+		case INPUT_USB_UWINDOW_MOUSE:
+			GInputTestMenuMouseX = WiiInputTestConsoleFloat(WiiInputTestViewport(Engine)->Console,TEXT("MouseX"));
+			WiiInputTestPushUSB( MOUSE, 0, 0, 0, 0, 20, 0, 0 );
+			break;
+		case INPUT_USB_UWINDOW_TEXT: WiiInputTestPushUSBText( TEXT("set wiidrv.wiiinput irdeadzone 55") ); break;
+		case INPUT_USB_UWINDOW_ENTER: WiiInputTestPushUSBKey(1,40,0,0); WiiInputTestPushUSBKey(0,40,0,0); break;
+		case INPUT_USB_UWINDOW_CLOSE: WiiInputTestPushUSBKey(1,53,'`',0); WiiInputTestPushUSBKey(0,53,0,0); break;
+		case INPUT_USB_TYPING_OPEN: WiiInputTestPushUSBKey(1,23,'t',0); WiiInputTestPushUSBKey(0,23,0,0); break;
+		case INPUT_USB_TYPING_MOUSE: WiiInputTestPushUSB( MOUSE, 0, 0, 0, 0, 50, 0, 0 ); break;
+		case INPUT_USB_TYPING_CLOSE: WiiInputTestPushUSBKey(1,41,0,0); WiiInputTestPushUSBKey(0,41,0,0); break;
+		case INPUT_USB_V_PRESS:
+			WiiInputTestPushUSBKey(1,25,'v',0);
+			break;
+		case INPUT_USB_V_RELEASE:
+			WiiInputTestPushUSBKey(0,25,0,0);
+			break;
+		case INPUT_USB_MOUSE_GAME: WiiInputTestPushUSB( MOUSE, 0, 0, 0, 0, 100, -100, 0 ); break;
+		case INPUT_USB_MOUSE_FIRE: WiiInputTestPushUSB( MOUSE, 0, 0, 0, 1, 0, 0, 0 ); break;
+		case INPUT_USB_MOUSE_RELEASE: WiiInputTestPushUSB( MOUSE, 0, 0, 0, 0, 0, 0, 0 ); break;
+		case INPUT_USB_MOUSE_CLICK:
+			WiiInputTestPushUSB( MOUSE, 0, 0, 0, 1, 0, 0, 0 );
+			WiiInputTestPushUSB( MOUSE, 0, 0, 0, 0, 0, 0, 0 );
+			break;
+		case INPUT_USB_MOUSE_WHEEL:
+			WiiInputTestPushUSB( MOUSE, 0, 0, 0, 0, 0, 0, 1 );
+			WiiInputTestPushUSB( MOUSE, 0, 0, 0, 0, 0, 0, -1 );
+			break;
+		case INPUT_USB_KEYBOARD_HELD: WiiInputTestPushUSBKey(1,26,'w',0); break;
+		case INPUT_USB_KEYBOARD_GONE: WiiInputTestPushUSB(KEYBOARD_GONE,0,0,0,0,0,0,0); break;
+		case INPUT_USB_SHARED_ESCAPE:
+			WiiInputTestSetPad( 0, PAD_BUTTON_START );
+			WiiInputTestPushUSBKey(1,41,0,0);
+			break;
+		case INPUT_USB_SHARED_ESCAPE_RELEASE: WiiInputTestPushUSBKey(0,41,0,0); break;
 		default: break;
 	}
 	if( Stage==INPUT_IR_INVERT && Actor )
@@ -445,6 +703,11 @@ static void WiiInputTestConfigureStage( UEngine* Engine, EWiiInputTestStage Stag
 
 static INT WiiInputTestFrames( EWiiInputTestStage Stage )
 {
+	if( Stage==INPUT_USB_W_PRESS ) return 30;
+	if( Stage==INPUT_USB_REPEAT ) return 72;
+	if( Stage==INPUT_USB_V_MODE ) return 30;
+	// The speech window slides out before the menu state ends.
+	if( Stage==INPUT_USB_V_RELEASE ) return 90;
 	if( Stage==INPUT_IR_TURN || Stage==INPUT_IR_STOP ) return 30;
 	if( Stage==INPUT_NUNCHUK_HALF || Stage==INPUT_NUNCHUK_FULL ) return 120;
 	if( Stage==INPUT_CLASSIC_RIGHT_HALF || Stage==INPUT_CLASSIC_RIGHT_FULL || Stage==INPUT_CLASSIC_UP
@@ -665,6 +928,186 @@ static void WiiInputTestCheckStage( UEngine* Engine, EWiiInputTestStage Stage )
 			Passed = Actor && Input && !Actor->bFire && !Input->KeyDown(IK_Joy1);
 			Detail = "PAD unplug left Fire or Joy1 held";
 			break;
+		case INPUT_USB_W_PRESS:
+			Name = "USB W moves forward";
+			Passed = Actor && Input && Input->KeyDown(IK_W) && GInputTestPeakSpeed>0.f;
+			Detail = "USB W did not hold MoveForward or move the player";
+			break;
+		case INPUT_USB_W_RELEASE:
+			Name = "USB W release stops forward input";
+			Passed = Input && !Input->KeyDown(IK_W) && WiiInputTestWasSent(IK_W,IST_Release);
+			Detail = "USB W remained held after release";
+			break;
+		case INPUT_USB_SPACE_PRESS:
+			Name = "USB Space jumps";
+			Passed = Actor && Input && Input->KeyDown(IK_Space) && Actor->Velocity.Z>0.f;
+			Detail = "USB Space did not hold Jump or lift the player";
+			break;
+		case INPUT_USB_SPACE_RELEASE:
+			Name = "USB Space release";
+			Passed = Input && !Input->KeyDown(IK_Space) && WiiInputTestWasSent(IK_Space,IST_Release);
+			Detail = "USB Space remained held after release";
+			break;
+		case INPUT_USB_DIGIT:
+			Name = "USB digit reaches the standard key binding";
+			Passed = WiiInputTestWasSent(IK_1,IST_Press) && WiiInputTestWasSent(IK_1,IST_Release);
+			Detail = "USB digit 1 did not send its press and release";
+			break;
+		case INPUT_USB_SHIFT_BOTH:
+			Name = "USB left and right Shift share one press";
+			Passed = Input && Input->KeyDown(IK_Shift) && WiiInputTestEventCount(IK_Shift,IST_Press)==1 && !WiiInputTestWasSent(IK_Shift,IST_Release);
+			Detail = "both USB Shift keys did not produce one held Shift";
+			break;
+		case INPUT_USB_SHIFT_ONE_RELEASE:
+			Name = "USB Shift stays held until both are released";
+			Passed = Input && Input->KeyDown(IK_Shift) && !WiiInputTestWasSent(IK_Shift,IST_Release);
+			Detail = "releasing one physical Shift released the shared key";
+			break;
+		case INPUT_USB_SHIFT_LAST_RELEASE:
+			Name = "last USB Shift release clears Shift";
+			Passed = Input && !Input->KeyDown(IK_Shift) && WiiInputTestEventCount(IK_Shift,IST_Release)==1;
+			Detail = "the final physical Shift release was not sent once";
+			break;
+		case INPUT_USB_TALK:
+			Name = "USB T opens Talk without typing t";
+			Passed = WiiInputTestIsState(Viewport ? Viewport->Console : NULL,TEXT("Typing"))
+				&& WiiInputTestStringEquals(Viewport ? Viewport->Console : NULL,TEXT("TypedStr"),TEXT("Say "));
+			Detail = "Talk did not open with only the Say prompt";
+			break;
+		case INPUT_USB_CHAT:
+			Name = "USB chat text reaches TypedStr";
+			Passed = WiiInputTestStringEquals(Viewport ? Viewport->Console : NULL,TEXT("TypedStr"),TEXT("Say hi"));
+			Detail = "USB h and i did not append to the Talk line";
+			break;
+		case INPUT_USB_BACKSPACE:
+			Name = "USB Backspace edits the typing line";
+			Passed = WiiInputTestStringEquals(Viewport ? Viewport->Console : NULL,TEXT("TypedStr"),TEXT("Say h"));
+			Detail = "USB Backspace did not remove the last typed character";
+			break;
+		case INPUT_USB_REPEAT:
+			Name = "USB key repeats in Typing";
+			GInputTestUSBRepeatLength = WiiInputTestStringLength(Viewport ? Viewport->Console : NULL,TEXT("TypedStr"));
+			Passed = WiiInputTestStringStartsWith(Viewport ? Viewport->Console : NULL,TEXT("TypedStr"),TEXT("Say ha")) && GInputTestUSBRepeatLength>=8;
+			Detail = "held USB a did not repeat several characters in Typing";
+			break;
+		case INPUT_USB_ESCAPE:
+			Name = "USB Escape leaves Typing";
+			Passed = !WiiInputTestIsState(Viewport ? Viewport->Console : NULL,TEXT("Typing"))
+				&& WiiInputTestStringEquals(Viewport ? Viewport->Console : NULL,TEXT("TypedStr"),TEXT(""));
+			Detail = "USB Escape did not clear and leave the typing line";
+			break;
+		case INPUT_USB_UWINDOW_OPEN:
+			Name = "USB Tilde opens UWindow console";
+			Passed = WiiInputTestIsMenu(Viewport ? Viewport->Console : NULL) && WiiInputTestConsoleBool(Viewport ? Viewport->Console : NULL,TEXT("bShowConsole"));
+			Detail = "USB Tilde did not open the UWindow console";
+			break;
+		case INPUT_USB_UWINDOW_MOUSE:
+			Name = "USB mouse moves the UWindow cursor";
+			{
+				UConsole* Console = Viewport ? Viewport->Console : NULL;
+				FLOAT Scale = WiiInputTestMouseScale(Console);
+				Passed = Console && WiiInputTestWasSent(IK_MouseX,IST_Axis)
+					&& fabsf(WiiInputTestLastDelta(IK_MouseX,IST_Axis)-20.f)<0.1f
+					&& fabsf((WiiInputTestConsoleFloat(Console,TEXT("MouseX"))-GInputTestMenuMouseX)-20.f*Scale)<0.1f;
+			}
+			Detail = "USB dx did not move MouseX by dx times MouseScale";
+			break;
+		case INPUT_USB_UWINDOW_TEXT:
+			Name = "USB text reaches UWindow edit box";
+			Passed = WiiInputTestConsoleEditValueEquals(TEXT("set wiidrv.wiiinput irdeadzone 55"));
+			Detail = "typed command did not reach UWindowConsoleClientWindow.EditControl.EditBox.Value";
+			break;
+		case INPUT_USB_UWINDOW_ENTER:
+			Name = "USB Enter executes UWindow command";
+			Passed = WiiInputTestClassFloat(TEXT("WiiDrv.WiiInput"),TEXT("IRDeadZone"))==55.f;
+			Detail = "Enter did not execute the command from the UWindow edit box";
+			break;
+		case INPUT_USB_UWINDOW_CLOSE:
+			Name = "USB Tilde closes UWindow console";
+			Passed = !WiiInputTestConsoleBool(Viewport ? Viewport->Console : NULL,TEXT("bShowConsole"));
+			Detail = "USB Tilde left the UWindow console visible";
+			break;
+		case INPUT_USB_TYPING_OPEN:
+			Name = "USB Talk typing mode opens";
+			Passed = WiiInputTestIsState(Viewport ? Viewport->Console : NULL,TEXT("Typing"));
+			Detail = "USB T did not enter Typing";
+			break;
+		case INPUT_USB_TYPING_MOUSE:
+			Name = "USB mouse motion is dropped while Typing";
+			Passed = !WiiInputTestWasSent(IK_MouseX,IST_Axis) && !WiiInputTestWasSent(IK_MouseY,IST_Axis);
+			Detail = "USB motion reached the viewport while Typing";
+			break;
+		case INPUT_USB_TYPING_CLOSE:
+			Name = "USB Escape closes Typing";
+			Passed = !WiiInputTestIsState(Viewport ? Viewport->Console : NULL,TEXT("Typing"));
+			Detail = "USB Escape left Typing active";
+			break;
+		case INPUT_USB_V_PRESS:
+			Name = "USB V opens the speech window";
+			Passed = WiiInputTestIsMenu(Viewport ? Viewport->Console : NULL) && WiiInputTestConsoleBool(Viewport ? Viewport->Console : NULL,TEXT("bShowSpeech"));
+			Detail = "USB V did not reach its speech binding";
+			break;
+		case INPUT_USB_V_MODE:
+			Name = "mode change does not synthesize USB V release";
+			Passed = WiiInputTestEventCount(IK_V,IST_Release)==0 && WiiInputTestConsoleBool(Viewport ? Viewport->Console : NULL,TEXT("bShowSpeech"));
+			Detail = "mode change released USB V before the physical key-up";
+			break;
+		case INPUT_USB_V_RELEASE:
+			Name = "USB V releases on physical key-up";
+			Passed = WiiInputTestEventCount(IK_V,IST_Release)==1 && !WiiInputTestConsoleBool(Viewport ? Viewport->Console : NULL,TEXT("bShowSpeech"))
+				&& !WiiInputTestIsMenu(Viewport ? Viewport->Console : NULL);
+			Detail = "physical USB V release was not sent exactly once";
+			break;
+		case INPUT_USB_MOUSE_GAME:
+			Name = "USB mouse aims in game";
+			Passed = Actor && WiiInputTestWasSent(IK_MouseX,IST_Axis) && WiiInputTestWasSent(IK_MouseY,IST_Axis)
+				&& WiiInputTestLastDelta(IK_MouseX,IST_Axis)==100.f && WiiInputTestLastDelta(IK_MouseY,IST_Axis)==100.f
+				&& WiiInputTestRotDelta(GInputTestStageStartYaw,Actor->ViewRotation.Yaw)>0
+				&& WiiInputTestRotDelta(GInputTestStageStartPitch,Actor->ViewRotation.Pitch)>0;
+			Detail = "USB dx/dy did not turn right and look up";
+			break;
+		case INPUT_USB_MOUSE_FIRE:
+			Name = "USB left mouse holds Fire";
+			Passed = Actor && Input && Actor->bFire && Input->KeyDown(IK_LeftMouse);
+			Detail = "USB left button did not hold Fire";
+			break;
+		case INPUT_USB_MOUSE_RELEASE:
+			Name = "USB left mouse release clears Fire";
+			Passed = Actor && Input && !Actor->bFire && !Input->KeyDown(IK_LeftMouse);
+			Detail = "USB left button stayed held after release";
+			break;
+		case INPUT_USB_MOUSE_CLICK:
+			Name = "USB mouse press and release in one frame";
+			Passed = WiiInputTestEventCount(IK_LeftMouse,IST_Press)==1 && WiiInputTestEventCount(IK_LeftMouse,IST_Release)==1;
+			Detail = "same-frame USB click lost one of its transitions";
+			break;
+		case INPUT_USB_MOUSE_WHEEL:
+			Name = "USB mouse wheel sends both steps";
+			Passed = WiiInputTestEventCount(IK_MouseW,IST_Axis)==2
+				&& WiiInputTestEventCount(IK_MouseWheelUp,IST_Press)==1 && WiiInputTestEventCount(IK_MouseWheelUp,IST_Release)==1
+				&& WiiInputTestEventCount(IK_MouseWheelDown,IST_Press)==1 && WiiInputTestEventCount(IK_MouseWheelDown,IST_Release)==1;
+			Detail = "USB wheel axis or up/down click events were missing";
+			break;
+		case INPUT_USB_KEYBOARD_HELD:
+			Name = "USB W held before keyboard disconnect";
+			Passed = Input && Input->KeyDown(IK_W);
+			Detail = "USB W was not held before disconnect";
+			break;
+		case INPUT_USB_KEYBOARD_GONE:
+			Name = "keyboard disconnect releases USB W";
+			Passed = Input && !Input->KeyDown(IK_W) && WiiInputTestWasSent(IK_W,IST_Release);
+			Detail = "keyboard disconnect left W held";
+			break;
+		case INPUT_USB_SHARED_ESCAPE:
+			Name = "pad START and USB Escape send one press";
+			Passed = WiiInputTestEventCount(IK_Escape,IST_Press)==1 && !WiiInputTestWasSent(IK_Escape,IST_Release);
+			Detail = "shared pad and USB Escape ownership duplicated the press or released early";
+			break;
+		case INPUT_USB_SHARED_ESCAPE_RELEASE:
+			Name = "shared Escape sends one release after both owners lift";
+			Passed = WiiInputTestEventCount(IK_Escape,IST_Release)==1;
+			Detail = "shared pad and USB Escape ownership did not release once";
+			break;
 		default:
 			if( Key!=IK_None )
 				Passed = Input && Input->KeyDown(Key);
@@ -688,6 +1131,7 @@ void WiiInputTestInit( UEngine* Engine )
 	GInputTestStage = INPUT_WAITING;
 	appMemzero( &GInputTestRaw, sizeof(GInputTestRaw) );
 	WiiInputSetTestOverride( &GInputTestRaw );
+	WiiUSBInputTestSetOverride( 1 );
 	WiiInputTestPureChecks();
 	Engine->Exec( TEXT("set WiiDrv.WiiInput IRDeadZone 1000"), *GLog );
 	UViewport* Viewport = WiiInputTestViewport( Engine );
@@ -718,6 +1162,7 @@ UBOOL WiiInputTestTick( UEngine* Engine, INT TickCount )
 			WiiInputTestCheck( "PlayerWalking on ground", 0, "player did not reach PlayerWalking before timeout" );
 			GInputTestStage = INPUT_FINISHED;
 			WiiInputSetTestOverride( NULL );
+			WiiUSBInputTestSetOverride( 0 );
 			printf( "UTW_INPUT FAIL\n" );
 			return 1;
 		}
@@ -762,6 +1207,7 @@ UBOOL WiiInputTestTick( UEngine* Engine, INT TickCount )
 	if( GInputTestStage==INPUT_FINISHED )
 	{
 		WiiInputSetTestOverride( NULL );
+		WiiUSBInputTestSetOverride( 0 );
 		if( GInputTestFailures )
 			printf( "UTW_INPUT FAIL\n" );
 		else

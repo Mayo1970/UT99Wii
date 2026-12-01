@@ -1,5 +1,6 @@
 #include "WiiDrv.h"
 #include "WiiVideo.h"
+#include "WiiUSBInput.h"
 #include "FOutputDeviceFile.h"
 
 #include <fat.h>
@@ -152,9 +153,9 @@ static void ReturnToLoader()
 	_exit( 0 );
 }
 
-UBOOL WiiDrvInit( INT Argc, char** Argv )
+static UBOOL WiiDrvInitStorage( INT Argc, char** Argv )
 {
-	guard(WiiDrvInit);
+	guard(WiiDrvInitStorage);
 	SYS_SetPowerCallback( PowerCallback );
 	SYS_SetResetCallback( ResetCallback );
 	GWiiForceExit = ReturnToLoader;
@@ -184,6 +185,16 @@ UBOOL WiiDrvInit( INT Argc, char** Argv )
 		return 1;
 	printf( "UT99Wii: no data root found; expected System/Core.u\n" );
 	return 0;
+	unguard;
+}
+
+UBOOL WiiDrvInit( INT Argc, char** Argv )
+{
+	guard(WiiDrvInit);
+	UBOOL Result = WiiDrvInitStorage( Argc, Argv );
+	if( Result )
+		WiiUSBInputInit();
+	return Result;
 	unguard;
 }
 

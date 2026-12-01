@@ -1,6 +1,6 @@
 project(WiiDrv CXX)
 
-add_library(${PROJECT_NAME} ${LIB_TYPE} Src/WiiSystem.cpp Src/WiiNullDrivers.cpp Src/WiiVideo.cpp Src/WiiInput.cpp)
+add_library(${PROJECT_NAME} ${LIB_TYPE} Src/WiiSystem.cpp Src/WiiNullDrivers.cpp Src/WiiVideo.cpp Src/WiiInput.cpp Src/WiiUSBInput.cpp)
 
 target_include_directories(${PROJECT_NAME}
   PUBLIC

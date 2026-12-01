@@ -114,7 +114,7 @@ OF SUCH DAMAGE.
 ### libogc (devkitPro)
 
 - Source: https://github.com/devkitPro/libogc
-- Use: linked into `boot.dol` for the Wii build (not vendored in this repository)
+- Use: linked into `boot.dol` for the Wii build (including the bundled `libwiikeyboard` input library; not vendored in this repository)
 - Licence: zlib-style licence. See the LICENSE file in the libogc repository.
 
 ### devkitPPC toolchain (devkitPro)

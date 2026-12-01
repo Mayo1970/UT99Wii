@@ -1,10 +1,12 @@
 #include "WiiDrv.h"
 #include "WiiInput.h"
+#include "WiiUSBInput.h"
 #include "UnCon.h"
 
 #include <ogc/pad.h>
 #include <wiiuse/wpad.h>
 #include <math.h>
+#include <limits.h>
 #include <string.h>
 
 IMPLEMENT_CLASS(UWiiInput);
@@ -32,6 +34,7 @@ void UWiiInput::StaticConstructor()
 #ifdef UT99WII_INPUT_TEST
 static FWiiRawPads* GTestRawPads = NULL;
 static BYTE GTestEvents[IK_MAX][IST_MAX];
+static BYTE GTestEventCounts[IK_MAX][IST_MAX];
 static FLOAT GTestDeltas[IK_MAX][IST_MAX];
 
 void WiiInputSetTestOverride( FWiiRawPads* Raw )
@@ -44,6 +47,7 @@ void WiiInputSetTestOverride( FWiiRawPads* Raw )
 void WiiInputTestClearEvents()
 {
 	appMemzero( GTestEvents, sizeof(GTestEvents) );
+	appMemzero( GTestEventCounts, sizeof(GTestEventCounts) );
 	appMemzero( GTestDeltas, sizeof(GTestDeltas) );
 }
 
@@ -55,6 +59,11 @@ UBOOL WiiInputTestWasSent( INT Key, EInputAction Action )
 FLOAT WiiInputTestLastDelta( INT Key, EInputAction Action )
 {
 	return Key>0 && Key<IK_MAX && Action>=IST_None && Action<IST_MAX ? GTestDeltas[Key][Action] : 0.f;
+}
+
+INT WiiInputTestEventCount( INT Key, EInputAction Action )
+{
+	return Key>0 && Key<IK_MAX && Action>=IST_None && Action<IST_MAX ? GTestEventCounts[Key][Action] : 0;
 }
 #endif
 
@@ -388,6 +397,18 @@ static UViewport* GInputOwner = NULL;
 static UBOOL GInputUpdating = 0;
 static EWiiInputMode GInputMode = WII_MODE_UNKNOWN;
 static BYTE GHeldKeys[IK_MAX];
+static BYTE GUSBKeyDown[256];
+static INT GUSBKeyRefs[IK_MAX];
+static BYTE GUSBMouseButtons = 0;
+static INT GUSBRepeatKeyCode = -1;
+static INT GUSBRepeatInputKey = 0;
+static INT GUSBRepeatChar = 0;
+static FLOAT GUSBRepeatTimer = 0.f;
+static EWiiInputMode GUSBRepeatMode = WII_MODE_UNKNOWN;
+static UBOOL GUSBMouseSentX = 0;
+static UBOOL GUSBMouseSentY = 0;
+static DOUBLE GUSBMouseLastX = 0.0;
+static DOUBLE GUSBMouseLastY = 0.0;
 static DWORD GSuppressedWiimote[4];
 static _WORD GSuppressedPAD[4];
 static FWiiRawPads GLastRaw;
@@ -408,11 +429,243 @@ static void WiiInputEvent( UEngine* Engine, UViewport* Viewport, INT Key, EInput
 	if( Key>0 && Key<IK_MAX && Action>=IST_None && Action<IST_MAX )
 	{
 		GTestEvents[Key][Action] = 1;
+		if( GTestEventCounts[Key][Action]<255 )
+			++GTestEventCounts[Key][Action];
 		GTestDeltas[Key][Action] = Delta;
 	}
 #endif
 	if( Engine && Viewport && Key>0 )
 		Engine->InputEvent( Viewport, (EInputKey)Key, Action, Delta );
+}
+
+static void WiiUSBInputAddReference( UEngine* Engine, UViewport* Viewport, INT Key )
+{
+	if( Key<=0 || Key>=IK_MAX )
+		return;
+	if( !GHeldKeys[Key] && !GUSBKeyRefs[Key] )
+		WiiInputEvent( Engine, Viewport, Key, IST_Press );
+	++GUSBKeyRefs[Key];
+}
+
+static void WiiUSBInputRemoveReference( UEngine* Engine, UViewport* Viewport, INT Key )
+{
+	if( Key<=0 || Key>=IK_MAX || !GUSBKeyRefs[Key] )
+		return;
+	--GUSBKeyRefs[Key];
+	if( !GHeldKeys[Key] && !GUSBKeyRefs[Key] )
+		WiiInputEvent( Engine, Viewport, Key, IST_Release );
+}
+
+static void WiiUSBInputRepeatCancel()
+{
+	GUSBRepeatKeyCode = -1;
+	GUSBRepeatInputKey = 0;
+	GUSBRepeatChar = 0;
+	GUSBRepeatTimer = 0.f;
+	GUSBRepeatMode = WII_MODE_UNKNOWN;
+}
+
+static void WiiUSBInputReleaseKeyboard( UEngine* Engine, UViewport* Viewport )
+{
+	for( INT KeyCode=0; KeyCode<ARRAY_COUNT(GUSBKeyDown); ++KeyCode )
+	{
+		INT Key = GUSBKeyDown[KeyCode];
+		if( Key )
+		{
+			GUSBKeyDown[KeyCode] = 0;
+			WiiUSBInputRemoveReference( Engine, Viewport, Key );
+		}
+	}
+}
+
+static void WiiUSBInputSetMouseButtons( UEngine* Engine, UViewport* Viewport, BYTE Buttons )
+{
+	static const INT MouseKeys[3] = { IK_LeftMouse, IK_RightMouse, IK_MiddleMouse };
+	Buttons &= 7;
+	for( INT Button=0; Button<3; ++Button )
+	{
+		BYTE Mask = 1<<Button;
+		if( (GUSBMouseButtons&Mask)==(Buttons&Mask) )
+			continue;
+		if( Buttons&Mask )
+			WiiUSBInputAddReference( Engine, Viewport, MouseKeys[Button] );
+		else
+			WiiUSBInputRemoveReference( Engine, Viewport, MouseKeys[Button] );
+	}
+	GUSBMouseButtons = Buttons;
+}
+
+static void WiiUSBInputReleaseAll( UEngine* Engine, UViewport* Viewport )
+{
+	WiiUSBInputReleaseKeyboard( Engine, Viewport );
+	WiiUSBInputSetMouseButtons( Engine, Viewport, 0 );
+	WiiUSBInputRepeatCancel();
+}
+
+static UBOOL WiiUSBInputRepeatable( INT Key )
+{
+	if( Key<=0 || Key>=IK_MAX || Key==IK_Shift || Key==IK_Ctrl || Key==IK_Alt
+	|| Key==IK_CapsLock || Key==IK_NumLock || Key==IK_ScrollLock
+	|| Key==IK_Escape || Key==IK_Enter || Key==IK_Tab || Key==IK_Tilde )
+		return 0;
+	return Key<IK_F1 || Key>IK_F24;
+}
+
+static INT WiiUSBInputSaturateAdd( INT A, INT B )
+{
+	if( B>0 && A>INT_MAX-B )
+		return INT_MAX;
+	if( B<0 && A<INT_MIN-B )
+		return INT_MIN;
+	return A+B;
+}
+
+static void WiiUSBInputFlushMotion( UEngine* Engine, UViewport* Viewport, EWiiInputMode Mode, INT& DX, INT& DY, DOUBLE Now )
+{
+	if( Mode==WII_MODE_GAME || Mode==WII_MODE_MENU )
+	{
+		if( DX )
+		{
+			WiiInputEvent( Engine, Viewport, IK_MouseX, IST_Axis, (FLOAT)DX );
+			GUSBMouseSentX = 1;
+			GUSBMouseLastX = Now;
+		}
+		if( DY )
+		{
+			WiiInputEvent( Engine, Viewport, IK_MouseY, IST_Axis, -(FLOAT)DY );
+			GUSBMouseSentY = 1;
+			GUSBMouseLastY = Now;
+		}
+	}
+	DX = DY = 0;
+}
+
+static EWiiInputMode WiiInputGetMode( UWiiViewport* Viewport );
+
+static void WiiUSBInputProcessEvent( UEngine* Engine, UWiiViewport* Viewport, const FWiiUSBEvent& Event, DOUBLE Now, UBOOL DropMotion, EWiiInputMode& MotionMode, INT& PendingDX, INT& PendingDY )
+{
+	EWiiInputMode Mode = WiiInputGetMode( Viewport );
+	if( Mode!=MotionMode )
+	{
+		WiiUSBInputFlushMotion( Engine, Viewport, MotionMode, PendingDX, PendingDY, Now );
+		MotionMode = Mode;
+		WiiUSBInputRepeatCancel();
+	}
+
+	if( Event.Type==KEY_PRESS )
+	{
+		WiiUSBInputRepeatCancel();
+		INT Key = WiiUSBKeyToInput( Event.KeyCode, Event.Modifiers );
+		if( Key && !GUSBKeyDown[Event.KeyCode] )
+		{
+			GUSBKeyDown[Event.KeyCode] = (BYTE)Key;
+			WiiUSBInputAddReference( Engine, Viewport, Key );
+		}
+		INT Character = WiiUSBKeyToChar( Event.Symbol, Event.Modifiers );
+		if( Character && Engine )
+			Engine->Key( Viewport, (EInputKey)Character );
+		EWiiInputMode AfterMode = WiiInputGetMode( Viewport );
+		if( AfterMode!=Mode )
+		{
+			WiiUSBInputFlushMotion( Engine, Viewport, MotionMode, PendingDX, PendingDY, Now );
+			MotionMode = AfterMode;
+			WiiUSBInputRepeatCancel();
+		}
+		else if( (Mode==WII_MODE_MENU || Mode==WII_MODE_TYPING) && WiiUSBInputRepeatable(Key) )
+		{
+			GUSBRepeatKeyCode = Event.KeyCode;
+			GUSBRepeatInputKey = Key;
+			GUSBRepeatChar = Character;
+			GUSBRepeatTimer = 0.5f;
+			GUSBRepeatMode = Mode;
+		}
+	}
+	else if( Event.Type==KEY_RELEASE )
+	{
+		INT Key = GUSBKeyDown[Event.KeyCode];
+		if( Key )
+		{
+			GUSBKeyDown[Event.KeyCode] = 0;
+			WiiUSBInputRemoveReference( Engine, Viewport, Key );
+		}
+		if( GUSBRepeatKeyCode==Event.KeyCode )
+			WiiUSBInputRepeatCancel();
+	}
+	else if( Event.Type==KEYBOARD_GONE )
+	{
+		WiiUSBInputReleaseKeyboard( Engine, Viewport );
+		WiiUSBInputRepeatCancel();
+	}
+	else if( Event.Type==MOUSE )
+	{
+		if( !DropMotion && (Mode==WII_MODE_GAME || Mode==WII_MODE_MENU) )
+		{
+			PendingDX = WiiUSBInputSaturateAdd( PendingDX, Event.DX );
+			PendingDY = WiiUSBInputSaturateAdd( PendingDY, Event.DY );
+		}
+		if( (Event.Buttons&7)!=GUSBMouseButtons )
+			WiiUSBInputFlushMotion( Engine, Viewport, Mode, PendingDX, PendingDY, Now );
+		WiiUSBInputSetMouseButtons( Engine, Viewport, Event.Buttons );
+		if( Event.DZ )
+		{
+			WiiInputEvent( Engine, Viewport, IK_MouseW, IST_Axis, (FLOAT)Event.DZ );
+			INT Steps = Event.DZ>8 ? 8 : Event.DZ<-8 ? 8 : Event.DZ>0 ? Event.DZ : -Event.DZ;
+			INT WheelKey = Event.DZ>0 ? IK_MouseWheelUp : IK_MouseWheelDown;
+			for( INT Step=0; Step<Steps; ++Step )
+			{
+				WiiInputEvent( Engine, Viewport, WheelKey, IST_Press );
+				WiiInputEvent( Engine, Viewport, WheelKey, IST_Release );
+			}
+		}
+	}
+
+	EWiiInputMode AfterMode = WiiInputGetMode( Viewport );
+	if( AfterMode!=MotionMode )
+	{
+		WiiUSBInputFlushMotion( Engine, Viewport, MotionMode, PendingDX, PendingDY, Now );
+		MotionMode = AfterMode;
+		WiiUSBInputRepeatCancel();
+	}
+}
+
+static void WiiUSBInputProcessEvents( UEngine* Engine, UWiiViewport* Viewport, DOUBLE Now, UBOOL DropMotion )
+{
+	EWiiInputMode MotionMode = WiiInputGetMode( Viewport );
+	INT PendingDX = 0;
+	INT PendingDY = 0;
+	FWiiUSBEvent Event;
+	while( WiiUSBInputGetEvent(Event) )
+		WiiUSBInputProcessEvent( Engine, Viewport, Event, Now, DropMotion, MotionMode, PendingDX, PendingDY );
+	WiiUSBInputFlushMotion( Engine, Viewport, MotionMode, PendingDX, PendingDY, Now );
+	if( WiiUSBInputTakeOverflow() )
+		WiiUSBInputReleaseAll( Engine, Viewport );
+	if( !WiiUSBInputMouseConnected() )
+		WiiUSBInputSetMouseButtons( Engine, Viewport, 0 );
+}
+
+static void WiiUSBInputRepeatUpdate( UEngine* Engine, UWiiViewport* Viewport, EWiiInputMode Mode, FLOAT DeltaTime )
+{
+	if( GUSBRepeatKeyCode<0 )
+		return;
+	Mode = WiiInputGetMode( Viewport );
+	if( Mode!=GUSBRepeatMode || (Mode!=WII_MODE_MENU && Mode!=WII_MODE_TYPING) )
+	{
+		WiiUSBInputRepeatCancel();
+		return;
+	}
+	GUSBRepeatTimer -= DeltaTime;
+	for( INT Count=0; GUSBRepeatTimer<=0.f && Count<2; ++Count )
+	{
+		WiiInputEvent( Engine, Viewport, GUSBRepeatInputKey, IST_Press );
+		if( GUSBRepeatChar && Engine )
+			Engine->Key( Viewport, (EInputKey)GUSBRepeatChar );
+		GUSBRepeatTimer += 0.033f;
+		if( WiiInputGetMode(Viewport)!=GUSBRepeatMode )
+		{
+			WiiUSBInputRepeatCancel();
+			break;
+		}
+	}
 }
 
 static void WiiReleaseAllKeys( UEngine* Engine, UViewport* Viewport )
@@ -421,7 +674,8 @@ static void WiiReleaseAllKeys( UEngine* Engine, UViewport* Viewport )
 		if( GHeldKeys[Key] )
 		{
 			GHeldKeys[Key] = 0;
-			WiiInputEvent( Engine, Viewport, Key, IST_Release );
+			if( !GUSBKeyRefs[Key] )
+				WiiInputEvent( Engine, Viewport, Key, IST_Release );
 		}
 }
 
@@ -600,13 +854,15 @@ static void WiiInputApplyDesiredKeys( UEngine* Engine, UWiiViewport* Viewport, B
 		if( GHeldKeys[Key] && !Desired[Key] )
 		{
 			GHeldKeys[Key] = 0;
-			WiiInputEvent( Engine, Viewport, Key, IST_Release );
+			if( !GUSBKeyRefs[Key] )
+				WiiInputEvent( Engine, Viewport, Key, IST_Release );
 		}
 	for( INT Key=1; Key<IK_MAX; ++Key )
 		if( Desired[Key] && !GHeldKeys[Key] )
 		{
 			GHeldKeys[Key] = 1;
-			WiiInputEvent( Engine, Viewport, Key, IST_Press );
+			if( !GUSBKeyRefs[Key] )
+				WiiInputEvent( Engine, Viewport, Key, IST_Press );
 		}
 
 	static const INT RepeatKeys[4] = { IK_Up, IK_Down, IK_Left, IK_Right };
@@ -663,6 +919,7 @@ void WiiInputUpdate( UEngine* Engine, UWiiViewport* Viewport, UBOOL Reset )
 	{
 		if( GInputMode==WII_MODE_GAME && Mode!=WII_MODE_GAME && Viewport->Actor && Viewport->Input )
 			Viewport->Input->ResetInput();
+		WiiUSBInputRepeatCancel();
 		WiiReleaseAllKeys( Engine, Viewport );
 		for( INT Channel=0; Channel<4; ++Channel )
 		{
@@ -678,6 +935,7 @@ void WiiInputUpdate( UEngine* Engine, UWiiViewport* Viewport, UBOOL Reset )
 	}
 
 	DOUBLE Now = appSeconds();
+	UBOOL DropUSBMotion = GLastInputTime>0.0 && Now-GLastInputTime>0.25;
 #ifdef UT99WII_INPUT_TEST
 	FLOAT DeltaTime = 1.f/60.f;
 #else
@@ -685,6 +943,8 @@ void WiiInputUpdate( UEngine* Engine, UWiiViewport* Viewport, UBOOL Reset )
 	DeltaTime = WiiClamp( DeltaTime, 0.f, 0.1f );
 #endif
 	GLastInputTime = Now;
+	GUSBMouseSentX = GUSBMouseSentY = 0;
+	WiiUSBInputProcessEvents( Engine, Viewport, Now, DropUSBMotion );
 
 	if( Mode==WII_MODE_MENU && !ModeChanged )
 	{
@@ -715,6 +975,7 @@ void WiiInputUpdate( UEngine* Engine, UWiiViewport* Viewport, UBOOL Reset )
 	BYTE Desired[IK_MAX];
 	WiiInputBuildDesiredKeys( Mode, Frame, Desired );
 	WiiInputApplyDesiredKeys( Engine, Viewport, Desired, DeltaTime, Mode );
+	WiiUSBInputRepeatUpdate( Engine, Viewport, Mode, DeltaTime );
 
 	FLOAT NX = 0.f, NY = 0.f;
 	if( Mode==WII_MODE_GAME )
@@ -742,9 +1003,9 @@ void WiiInputUpdate( UEngine* Engine, UWiiViewport* Viewport, UBOOL Reset )
 			INT MouseX = WiiInputScaleIRMouseDelta( DX, DeadZone, Sensitivity, MaxDelta );
 			INT MouseY = WiiInputScaleIRMouseDelta( DY, DeadZone, Sensitivity, MaxDelta );
 			// Mouse smoothing keeps an idle axis turning for as long as the other axis moves.
-			if( Viewport->Actor && !MouseX )
+			if( Viewport->Actor && !MouseX && !GUSBMouseSentX && (GUSBMouseLastX<=0.0 || Now-GUSBMouseLastX>0.25) )
 				Viewport->Actor->SmoothMouseX = Viewport->Actor->BorrowedMouseX = 0.f;
-			if( Viewport->Actor && !MouseY )
+			if( Viewport->Actor && !MouseY && !GUSBMouseSentY && (GUSBMouseLastY<=0.0 || Now-GUSBMouseLastY>0.25) )
 				Viewport->Actor->SmoothMouseY = Viewport->Actor->BorrowedMouseY = 0.f;
 			if( MouseX ) WiiInputEvent( Engine, Viewport, IK_MouseX, IST_Axis, MouseX*GIRCountScale );
 			if( MouseY ) WiiInputEvent( Engine, Viewport, IK_MouseY, IST_Axis, -MouseY*GIRCountScale );

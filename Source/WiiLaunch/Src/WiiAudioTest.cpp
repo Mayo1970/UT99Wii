@@ -5,6 +5,7 @@
 
 #include <stdio.h>
 #include <math.h>
+#include <string.h>
 
 enum EWiiAudioTestStage
 {
@@ -38,6 +39,27 @@ enum EWiiAudioTestStage
 	AUDIO_TEST_ANNOUNCER_WAIT,
 	AUDIO_TEST_LEVEL_WAIT,
 	AUDIO_TEST_LEVEL_SOAK,
+	AUDIO_TEST_MUSIC_START,
+	AUDIO_TEST_MUSIC_PLAY_WAIT,
+	AUDIO_TEST_MUSIC_SECTION_WAIT,
+	AUDIO_TEST_MUSIC_STOP_WAIT,
+	AUDIO_TEST_MUSIC_RESTART_WAIT,
+	AUDIO_TEST_MUSIC_FADE_EARLY,
+	AUDIO_TEST_MUSIC_FADE_LATE,
+	AUDIO_TEST_MUSIC_FADE_WAIT,
+	AUDIO_TEST_MUSIC_FAST_WAIT,
+	AUDIO_TEST_MUSIC_LOOP_WAIT,
+	AUDIO_TEST_MUSIC_ORDER_WAIT,
+	AUDIO_TEST_MUSIC_VOLUME_ZERO_WAIT,
+	AUDIO_TEST_MUSIC_VOLUME_SILENT_WAIT,
+	AUDIO_TEST_MUSIC_VOLUME_RESTORED_WAIT,
+	AUDIO_TEST_MUSIC_BAD_ORDER_WAIT,
+	AUDIO_TEST_MUSIC_BAD_MODULE_WAIT,
+	AUDIO_TEST_MUSIC_ALL_START,
+	AUDIO_TEST_MUSIC_ALL_WAIT,
+	AUDIO_TEST_MUSIC_LEVEL_SOAK,
+	AUDIO_TEST_MUSIC_LOAD_MIX_WAIT,
+	AUDIO_TEST_MUSIC_FINAL_MIX_WAIT,
 	AUDIO_TEST_DONE
 };
 
@@ -90,8 +112,26 @@ static DOUBLE WiiAudioResetTime = 0.0;
 static INT WiiAudioTestRealCase = 0;
 static INT WiiAudioTestSlotId = 0;
 static INT WiiAudioOriginalVolume = 200;
+static INT WiiAudioOriginalMusicVolume = 150;
 static UBOOL WiiAudioLevelChanged = 0;
 static QWORD WiiAudioDistanceNearEnergy = 0;
+static UMusic* WiiAudioTestMusic[64];
+static INT WiiAudioTestMusicCount = 0;
+static INT WiiAudioTestMusicFileCount = 0;
+static INT WiiAudioTestMusicIndex = 0;
+static UMusic* WiiAudioTestOtherMusic = NULL;
+static INT WiiAudioTestMusicOrders = 0;
+static INT WiiAudioTestOtherOrders = 0;
+static INT WiiAudioTestMusicHigherOrder = -1;
+static INT WiiAudioTestMusicLastOrder = -1;
+static INT WiiAudioTestMusicChannels = 0;
+static UMusic* WiiAudioTestOldMusic = NULL;
+static UMusic* WiiAudioTestNewMusic = NULL;
+static QWORD WiiAudioTestFadeEarlyEnergy = 0;
+static QWORD WiiAudioTestFadeLateEnergy = 0;
+static DOUBLE WiiAudioTestMusicFadeStart = 0.0;
+static DWORD WiiAudioTestMusicMem1Before = 0;
+static DWORD WiiAudioTestMusicMem2Before = 0;
 
 static const FWiiAudioPanCase WiiAudioPanCases[] =
 {
@@ -132,6 +172,8 @@ static UBOOL WiiAudioTestOuterIsAnnouncer( UObject* Object )
 
 static void WiiAudioTestFindSounds()
 {
+	// A level load frees the sounds of the last search.
+	WiiAudioTestSound = WiiAudioTestOtherSound = WiiAudioTestAnnouncer = WiiAudioTestLoopSound = NULL;
 	DWORD BestFrames = 0;
 	for( TObjectIterator<USound> It; It; ++It )
 	{
@@ -205,6 +247,108 @@ static void WiiAudioTestSetSoundVolume( INT Volume )
 	WiiAudioTestEngine->Exec( Command, *GLog );
 }
 
+static void WiiAudioTestSetMusicVolume( INT Volume )
+{
+	TCHAR Command[128];
+	appSprintf( Command, TEXT("SET ini:Engine.Engine.AudioDevice MusicVolume %d"), Volume );
+	WiiAudioTestEngine->Exec( Command, *GLog );
+}
+
+static UBOOL WiiAudioTestClientSetMusic( UMusic* Music, BYTE Section, BYTE Transition )
+{
+	struct FClientSetMusicParms
+	{
+		UMusic* NewSong;
+		BYTE NewSection;
+		BYTE NewCdTrack;
+		BYTE NewTransition;
+	} Params;
+	UFunction* Function = WiiAudioTestPlayer->FindFunction( FName(TEXT("ClientSetMusic")) );
+	if( !Function )
+		return 0;
+	Params.NewSong = Music;
+	Params.NewSection = Section;
+	Params.NewCdTrack = 255;
+	Params.NewTransition = Transition;
+	WiiAudioTestPlayer->ProcessEvent( Function, &Params );
+	WiiAudioTestUpdateAudio();
+	return 1;
+}
+
+static UBOOL WiiAudioTestInPackage( UObject* Object, UObject* Package )
+{
+	while( Object && Object->GetOuter() )
+	{
+		if( Object->GetOuter()==Package )
+			return 1;
+		Object = Object->GetOuter();
+	}
+	return 0;
+}
+
+static void WiiAudioTestLoadMusicPackages()
+{
+	TArray<FString> Files = GFileManager->FindFiles( TEXT("../Music/*.umx"), 1, 0 );
+	WiiAudioTestMusicFileCount = Files.Num();
+	WiiAudioTestMusicCount = 0;
+	for( INT i=0; i<Files.Num() && WiiAudioTestMusicCount<ARRAY_COUNT(WiiAudioTestMusic); ++i )
+	{
+		FString Filename = FString(TEXT("../Music/")) + Files(i);
+		UPackage* Package = (UPackage*)UObject::LoadPackage( NULL, *Filename, LOAD_NoWarn );
+		if( !Package )
+		{
+			printf( "UTW_AUDIO music_package_failed %s\n", *Filename );
+			continue;
+		}
+		for( TObjectIterator<UMusic> It; It; ++It )
+		{
+			if( !WiiAudioTestInPackage(*It,Package) )
+				continue;
+			UBOOL Duplicate = 0;
+			for( INT j=0; j<WiiAudioTestMusicCount; ++j )
+				if( WiiAudioTestMusic[j]==*It )
+					Duplicate = 1;
+			if( !Duplicate )
+				WiiAudioTestMusic[WiiAudioTestMusicCount++] = *It;
+		}
+	}
+	WiiAudioTestOtherMusic = WiiAudioTestMusicCount>1 ? WiiAudioTestMusic[1] : NULL;
+}
+
+static void* WiiAudioTestLoadMusicContext( UMusic* Music )
+{
+	if( !Music )
+		return NULL;
+	Music->Data.Load();
+	void* Context = Music->Data.Num() ? WiiAudioMusicLoad(&Music->Data(0),Music->Data.Num()) : NULL;
+	Music->Data.Unload();
+	return Context;
+}
+
+static UBOOL WiiAudioTestMusicInfo( UMusic* Music, INT& Channels, INT& Orders, INT& HigherOrder, INT& LastOrder )
+{
+	return Music && Music->Handle && Music->Handle!=(void*)-3
+		? WiiAudioMusicGetInfo(Music->Handle,Channels,Orders,HigherOrder,LastOrder) : 0;
+}
+
+// Credits.umx and credits.utx share a package name, so the engine cannot load this song as a package.
+static UBOOL WiiAudioTestLoadCredits()
+{
+	TArray<BYTE> File;
+	if( !appLoadFileToArray(File,TEXT("../Music/Credits.umx")) )
+		return 0;
+	for( INT i=0; i<File.Num()-4; ++i )
+	{
+		if( appMemcmp(&File(i),"IMPM",4) )
+			continue;
+		void* Context = WiiAudioMusicLoad( &File(i), File.Num()-i );
+		if( Context )
+			WiiAudioMusicUnload( Context );
+		return Context!=NULL;
+	}
+	return 0;
+}
+
 static void WiiAudioTestFinish()
 {
 	FWiiAudioStats Stats;
@@ -215,6 +359,13 @@ static void WiiAudioTestFinish()
 		(unsigned long)Stats.MaxMixMicroseconds,
 		(unsigned long)appWiiMalloc().Mem1Free(),
 		(unsigned long)appWiiMalloc().Mem2Free() );
+	printf( "UTW_AUDIO music_stats render_max_us=%lu render_total_us=%llu peak=%lu energy=%llu clipped=%lu order=%d\n",
+		(unsigned long)Stats.MusicMaxRenderMicroseconds,
+		(unsigned long long)Stats.MusicTotalRenderMicroseconds,
+		(unsigned long)Stats.MusicPeak,
+		(unsigned long long)Stats.MusicSumSquares,
+		(unsigned long)Stats.MusicClippedSamples,
+		Stats.MusicOrder );
 	appWiiMemLog( *GLog, TEXT("Audio test") );
 	appWiiMalloc().HeapCheck();
 	if( WiiAudioTestFailures )
@@ -222,6 +373,44 @@ static void WiiAudioTestFinish()
 	else
 		printf( "UTW_AUDIO PASS\n" );
 	WiiAudioTestStage = AUDIO_TEST_DONE;
+}
+
+static void WiiAudioTestBeginMusic()
+{
+	WiiAudioTestPlayer = WiiAudioTestViewport ? WiiAudioTestViewport->Actor : NULL;
+	WiiAudioTestLevel = WiiAudioTestPlayer ? WiiAudioTestPlayer->GetLevel() : NULL;
+	if( !WiiAudioTestPlayer || !WiiAudioTestLevel )
+	{
+		WiiAudioTestReport( "music_player_ready", 0 );
+		WiiAudioTestFinish();
+		return;
+	}
+	WiiAudioTestLevel->GetLevelInfo()->Pauser = TEXT("UTW_AUDIO_TEST");
+	WiiAudioTestFindSounds();
+	WiiAudioTestLoadMusicPackages();
+	WiiAudioTestReport( "music_files_found", WiiAudioTestMusicFileCount==30,
+		WiiAudioTestMusicFileCount, 30 );
+	WiiAudioTestReport( "music_packages_loaded", WiiAudioTestMusicCount==WiiAudioTestMusicFileCount-1,
+		WiiAudioTestMusicCount, WiiAudioTestMusicFileCount );
+	WiiAudioTestReport( "music_credits_loads", WiiAudioTestLoadCredits() );
+	if( WiiAudioTestMusicCount<2 )
+	{
+		WiiAudioTestReport( "music_assets_available", 0, WiiAudioTestMusicCount, 2 );
+		WiiAudioTestFinish();
+		return;
+	}
+	WiiAudioTestSetMusicVolume( WiiAudioOriginalMusicVolume );
+	WiiAudioStopAll();
+	WiiAudioResetStats();
+	if( !WiiAudioTestClientSetMusic(WiiAudioTestMusic[0],0,MTRAN_Instant) )
+	{
+		WiiAudioTestReport( "client_set_music_function", 0 );
+		WiiAudioTestFinish();
+		return;
+	}
+	WiiAudioResetStats();
+	WiiAudioTestStage = AUDIO_TEST_MUSIC_PLAY_WAIT;
+	WiiAudioTestStageTime = appSeconds();
 }
 
 static void WiiAudioTestSaveOtherAmbients()
@@ -326,8 +515,12 @@ void WiiAudioTestInit( UEngine* Engine )
 	}
 	WiiAudioTestAmbientSound = WiiAudioTestAmbient ? WiiAudioTestAmbient->AmbientSound : NULL;
 	WiiAudioOriginalVolume = WiiAudioTestAudio->SoundVolume;
+	WiiAudioOriginalMusicVolume = WiiAudioTestAudio->MusicVolume;
 	WiiAudioTestAudio->SetViewport( NULL );
 	WiiAudioTestAudio->SetViewport( WiiAudioTestViewport );
+	WiiAudioTestSetMusicVolume( 0 );
+	WiiAudioTestClientSetMusic( NULL, 255, MTRAN_Instant );
+	WiiAudioStopAll();
 	WiiAudioTestFindSounds();
 	for( INT i=0; i<ARRAY_COUNT(WiiAudioTestPcm); ++i )
 		WiiAudioTestPcm[i] = (SWORD)(sinf((FLOAT)i*2.f*(FLOAT)PI*440.f/48000.f)*12000.f);
@@ -800,13 +993,379 @@ UBOOL WiiAudioTestTick( UEngine* Engine )
 					&& Stats.Underruns==0 && BlockError<=0.02f;
 				WiiAudioTestReport( "level_load_keeps_mixer_running", Passed, Stats.BlocksMixed, (QWORD)ExpectedBlocks );
 				WiiAudioStop( WiiAudioTestHandle );
-				WiiAudioTestFinish();
+				WiiAudioTestHandle = 0;
+				WiiAudioTestStage = AUDIO_TEST_MUSIC_START;
+				WiiAudioTestStageTime = Now;
 			}
 			else if( Now-WiiAudioTestStageTime > 60.0 )
 			{
 				WiiAudioTestReport( "level_load_timeout", 0 );
+				WiiAudioTestHandle = 0;
+				WiiAudioTestStage = AUDIO_TEST_MUSIC_START;
+				WiiAudioTestStageTime = Now;
+			}
+		}
+		break;
+	case AUDIO_TEST_MUSIC_START:
+		if( Now-WiiAudioTestStageTime >= 0.10 )
+			WiiAudioTestBeginMusic();
+		break;
+	case AUDIO_TEST_MUSIC_PLAY_WAIT:
+		if( Now-WiiAudioTestStageTime >= 0.35 )
+		{
+			WiiAudioGetStats( Stats );
+			WiiAudioTestReport( "music_plays", Stats.MusicSumSquares>0 && Stats.MusicOrder==0,
+				Stats.MusicSumSquares, Stats.MusicOrder );
+			WiiAudioTestReport( "music_module_info", WiiAudioTestMusicInfo(WiiAudioTestMusic[0],
+				WiiAudioTestMusicChannels,WiiAudioTestMusicOrders,WiiAudioTestMusicHigherOrder,WiiAudioTestMusicLastOrder),
+				WiiAudioTestMusicOrders, WiiAudioTestMusicLastOrder );
+			UBOOL Started = WiiAudioTestMusicHigherOrder>0
+				&& WiiAudioTestClientSetMusic(WiiAudioTestMusic[0],(BYTE)WiiAudioTestMusicHigherOrder,MTRAN_Instant);
+			WiiAudioTestReport( "music_section_request", Started, WiiAudioTestMusicHigherOrder, WiiAudioTestMusicLastOrder );
+			WiiAudioResetStats();
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_SECTION_WAIT;
+			WiiAudioTestStageTime = Now;
+		}
+		break;
+	case AUDIO_TEST_MUSIC_SECTION_WAIT:
+		if( Now-WiiAudioTestStageTime >= 0.35 )
+		{
+			WiiAudioGetStats( Stats );
+			WiiAudioTestReport( "music_section", WiiAudioTestAudio->CurrentSection==WiiAudioTestMusicHigherOrder
+				&& Stats.MusicOrder==WiiAudioTestMusicHigherOrder && Stats.MusicSumSquares>0,
+				Stats.MusicOrder, Stats.MusicSumSquares );
+			WiiAudioTestClientSetMusic( WiiAudioTestMusic[0], 255, MTRAN_Instant );
+			WiiAudioResetStats();
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_STOP_WAIT;
+			WiiAudioTestStageTime = Now;
+		}
+		break;
+	case AUDIO_TEST_MUSIC_STOP_WAIT:
+		if( Now-WiiAudioTestStageTime >= 0.16 )
+		{
+			WiiAudioGetStats( Stats );
+			WiiAudioTestReport( "music_section_255", Stats.MusicSumSquares==0
+				&& WiiAudioTestAudio->CurrentSection==255, Stats.MusicSumSquares, Stats.MusicOrder );
+			WiiAudioTestClientSetMusic( WiiAudioTestMusic[0], 0, MTRAN_Instant );
+			WiiAudioResetStats();
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_RESTART_WAIT;
+			WiiAudioTestStageTime = Now;
+		}
+		break;
+	case AUDIO_TEST_MUSIC_RESTART_WAIT:
+		if( Now-WiiAudioTestStageTime >= 0.30 )
+		{
+			WiiAudioGetStats( Stats );
+			WiiAudioTestReport( "music_section_255_restart", Stats.MusicSumSquares>0,
+				Stats.MusicSumSquares, Stats.MusicOrder );
+			WiiAudioTestOldMusic = WiiAudioTestMusic[0];
+			WiiAudioTestNewMusic = WiiAudioTestOtherMusic;
+			WiiAudioResetStats();
+			WiiAudioTestClientSetMusic( WiiAudioTestNewMusic, 0, MTRAN_Fade );
+			WiiAudioTestMusicFadeStart = Now;
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_FADE_EARLY;
+			WiiAudioTestStageTime = Now;
+		}
+		break;
+	case AUDIO_TEST_MUSIC_FADE_EARLY:
+		if( Now-WiiAudioTestStageTime >= 0.20 )
+		{
+			WiiAudioGetStats( Stats );
+			WiiAudioTestFadeEarlyEnergy = Stats.MusicSumSquares*1000/Max<QWORD>(Stats.MusicRawSumSquares,1);
+			WiiAudioResetStats();
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_FADE_LATE;
+			WiiAudioTestStageTime = Now;
+		}
+		break;
+	case AUDIO_TEST_MUSIC_FADE_LATE:
+		if( Now-WiiAudioTestStageTime >= 0.20 )
+		{
+			WiiAudioGetStats( Stats );
+			WiiAudioTestFadeLateEnergy = Stats.MusicSumSquares*1000/Max<QWORD>(Stats.MusicRawSumSquares,1);
+			UBOOL Fading = WiiAudioTestAudio->MusicFade < 0.8f
+				&& WiiAudioTestFadeEarlyEnergy>WiiAudioTestFadeLateEnergy
+				&& WiiAudioTestFadeLateEnergy>0;
+			WiiAudioTestReport( "music_fade_energy_falls", Fading,
+				WiiAudioTestFadeEarlyEnergy, WiiAudioTestFadeLateEnergy );
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_FADE_WAIT;
+			WiiAudioTestStageTime = Now;
+		}
+		break;
+	case AUDIO_TEST_MUSIC_FADE_WAIT:
+		if( WiiAudioTestAudio->CurrentMusic==WiiAudioTestNewMusic
+		&& WiiAudioTestOldMusic->Handle==NULL )
+		{
+			WiiAudioGetStats( Stats );
+			DOUBLE Elapsed = Now-WiiAudioTestMusicFadeStart;
+			WiiAudioTestReport( "music_fade", Stats.MusicSumSquares>0
+				&& Elapsed>=0.9 && Elapsed<1.6,
+				Stats.MusicSumSquares, (QWORD)(Elapsed*1000) );
+			WiiAudioTestClientSetMusic( WiiAudioTestOldMusic, 0, MTRAN_FastFade );
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_FAST_WAIT;
+			WiiAudioTestStageTime = Now;
+		}
+		else if( Now-WiiAudioTestStageTime > 1.7 )
+		{
+			WiiAudioTestReport( "music_fade_timeout", 0 );
+			WiiAudioTestClientSetMusic( WiiAudioTestMusic[0], 0, MTRAN_Instant );
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_FAST_WAIT;
+			WiiAudioTestStageTime = Now;
+		}
+		break;
+	case AUDIO_TEST_MUSIC_FAST_WAIT:
+		if( WiiAudioTestAudio->CurrentMusic==WiiAudioTestOldMusic
+		&& WiiAudioTestNewMusic->Handle==NULL )
+		{
+			DOUBLE Elapsed = Now-WiiAudioTestStageTime;
+			WiiAudioTestReport( "music_fast_fade", Elapsed>=0.28 && Elapsed<0.7,
+				(QWORD)(Elapsed*1000), 330 );
+			if( !WiiAudioTestMusicInfo(WiiAudioTestOldMusic,WiiAudioTestMusicChannels,
+				WiiAudioTestMusicOrders,WiiAudioTestMusicHigherOrder,WiiAudioTestMusicLastOrder)
+			|| WiiAudioTestMusicLastOrder<1 || WiiAudioTestMusicLastOrder>254 )
+			{
+				WiiAudioTestReport( "music_loop_order_available", 0, WiiAudioTestMusicLastOrder, 254 );
+				WiiAudioTestStage = AUDIO_TEST_MUSIC_ORDER_WAIT;
+				WiiAudioTestStageTime = Now;
+				break;
+			}
+			WiiAudioTestClientSetMusic( WiiAudioTestOldMusic, (BYTE)WiiAudioTestMusicLastOrder, MTRAN_Instant );
+			WiiAudioResetStats();
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_LOOP_WAIT;
+			WiiAudioTestStageTime = Now;
+		}
+		break;
+	case AUDIO_TEST_MUSIC_LOOP_WAIT:
+		WiiAudioGetStats( Stats );
+		if( Stats.MusicOrder>=0 && Stats.MusicOrder<WiiAudioTestMusicLastOrder )
+		{
+			WiiAudioTestReport( "music_loop", Stats.MusicSumSquares>0,
+				Stats.MusicOrder, Stats.MusicSumSquares );
+			INT Order = Max( WiiAudioTestMusicHigherOrder, 0 );
+			TCHAR Command[64];
+			appSprintf( Command, TEXT("MUSICORDER %d"), Order );
+			WiiAudioResetStats();
+			WiiAudioTestAudio->Exec( Command, *GLog );
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_ORDER_WAIT;
+			WiiAudioTestStageTime = Now;
+		}
+		else if( Now-WiiAudioTestStageTime > 60.0 )
+		{
+			WiiAudioTestReport( "music_loop_timeout", 0, Stats.MusicOrder, WiiAudioTestMusicLastOrder );
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_ORDER_WAIT;
+			WiiAudioTestStageTime = Now;
+		}
+		break;
+	case AUDIO_TEST_MUSIC_ORDER_WAIT:
+		if( Now-WiiAudioTestStageTime >= 0.30 )
+		{
+			WiiAudioGetStats( Stats );
+			INT ExpectedOrder = Max( WiiAudioTestMusicHigherOrder, 0 );
+			WiiAudioTestReport( "music_order_command", Stats.MusicOrder==ExpectedOrder,
+				Stats.MusicOrder, ExpectedOrder );
+			WiiAudioTestSetMusicVolume( 0 );
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_VOLUME_ZERO_WAIT;
+			WiiAudioTestStageTime = Now;
+		}
+		break;
+	case AUDIO_TEST_MUSIC_VOLUME_ZERO_WAIT:
+		if( Now-WiiAudioTestStageTime >= 0.15 )
+		{
+			WiiAudioResetStats();
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_VOLUME_SILENT_WAIT;
+			WiiAudioTestStageTime = Now;
+		}
+		break;
+	case AUDIO_TEST_MUSIC_VOLUME_SILENT_WAIT:
+		if( Now-WiiAudioTestStageTime >= 0.10 )
+		{
+			WiiAudioGetStats( Stats );
+			WiiAudioTestReport( "music_volume_zero", Stats.MusicSumSquares==0,
+				Stats.MusicSumSquares, Stats.MusicOrder );
+			WiiAudioResetStats();
+			WiiAudioTestSetMusicVolume( WiiAudioOriginalMusicVolume );
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_VOLUME_RESTORED_WAIT;
+			WiiAudioTestStageTime = Now;
+		}
+		break;
+	case AUDIO_TEST_MUSIC_VOLUME_RESTORED_WAIT:
+		if( Now-WiiAudioTestStageTime >= 0.25 )
+		{
+			WiiAudioGetStats( Stats );
+			WiiAudioTestReport( "music_volume_restored", Stats.MusicSumSquares>0,
+				Stats.MusicSumSquares, Stats.MusicOrder );
+			WiiAudioStopAll();
+			WiiAudioResetStats();
+			for( INT i=0; i<WII_AUDIO_VOICES; ++i )
+			{
+				FVector Location = WiiAudioTestPlayer->Location;
+				WiiAudioTestAudio->PlaySound( WiiAudioTestPlayer, 500000+i*16+SLOT_Interface*2,
+					WiiAudioTestSound, Location, 0.5f, 1600.f, 1.f );
+			}
+			WiiAudioTestUpdateAudio();
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_LOAD_MIX_WAIT;
+			WiiAudioTestStageTime = Now;
+		}
+		break;
+	case AUDIO_TEST_MUSIC_LOAD_MIX_WAIT:
+		if( Now-WiiAudioTestStageTime >= 0.35 )
+		{
+			WiiAudioGetStats( Stats );
+			printf( "UTW_AUDIO music_32_sounds max_mix_us=%lu\n", (unsigned long)Stats.MaxMixMicroseconds );
+			WiiAudioTestReport( "music_32_sounds_under_21ms", Stats.MaxMixMicroseconds<21000
+				&& Stats.MusicSumSquares>0, Stats.MaxMixMicroseconds, 21000 );
+			WiiAudioStopAll();
+			void* InfoContext = WiiAudioTestLoadMusicContext( WiiAudioTestNewMusic );
+			INT OtherChannels = 0, HigherOrder = -1, LastOrder = -1;
+			UBOOL Info = WiiAudioMusicGetInfo(InfoContext,OtherChannels,WiiAudioTestOtherOrders,HigherOrder,LastOrder);
+			if( InfoContext )
+				WiiAudioMusicUnload( InfoContext );
+			UBOOL BadOrderRequested = Info && WiiAudioTestOtherOrders<255
+				&& WiiAudioTestClientSetMusic(WiiAudioTestNewMusic,(BYTE)WiiAudioTestOtherOrders,MTRAN_Instant);
+			WiiAudioTestReport( "music_bad_order_request", BadOrderRequested,
+				WiiAudioTestOtherOrders, 255 );
+			WiiAudioResetStats();
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_BAD_ORDER_WAIT;
+			WiiAudioTestStageTime = Now;
+		}
+		break;
+	case AUDIO_TEST_MUSIC_BAD_ORDER_WAIT:
+		if( Now-WiiAudioTestStageTime >= 0.18 )
+		{
+			WiiAudioGetStats( Stats );
+			WiiAudioTestReport( "music_bad_order", Stats.MusicSumSquares==0
+				&& WiiAudioTestAudio->CurrentMusic==WiiAudioTestNewMusic,
+				Stats.MusicSumSquares, Stats.MusicOrder );
+			static const BYTE BadModule[64] = { 'n','o','t',' ','a',' ','t','r','a','c','k','e','r' };
+			void* BadContext = WiiAudioMusicLoad( BadModule, sizeof(BadModule) );
+			WiiAudioTestReport( "music_bad_module", BadContext==NULL );
+			if( BadContext )
+				WiiAudioMusicUnload( BadContext );
+			WiiAudioTestClientSetMusic( WiiAudioTestMusic[0], 0, MTRAN_Instant );
+			WiiAudioResetStats();
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_BAD_MODULE_WAIT;
+			WiiAudioTestStageTime = Now;
+		}
+		break;
+	case AUDIO_TEST_MUSIC_BAD_MODULE_WAIT:
+		if( Now-WiiAudioTestStageTime >= 0.30 )
+		{
+			WiiAudioGetStats( Stats );
+			WiiAudioTestReport( "music_bad_module_next_plays", Stats.MusicSumSquares>0,
+				Stats.MusicSumSquares, Stats.MusicOrder );
+			WiiAudioTestMusicIndex = 0;
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_ALL_START;
+			WiiAudioTestStageTime = Now;
+		}
+		break;
+	case AUDIO_TEST_MUSIC_ALL_START:
+		if( Now-WiiAudioTestStageTime >= 0.08 )
+		{
+			WiiAudioTestClientSetMusic( NULL, 255, MTRAN_Instant );
+			WiiAudioTestMusicMem1Before = appWiiMalloc().Mem1Free();
+			WiiAudioTestMusicMem2Before = appWiiMalloc().Mem2Free();
+			UMusic* Music = WiiAudioTestMusic[WiiAudioTestMusicIndex];
+			WiiAudioTestMusicChannels = 0;
+			UBOOL Started = WiiAudioTestClientSetMusic( Music, 0, MTRAN_Instant )
+				&& WiiAudioTestMusicInfo(Music,WiiAudioTestMusicChannels,
+					WiiAudioTestMusicOrders,WiiAudioTestMusicHigherOrder,WiiAudioTestMusicLastOrder);
+			WiiAudioResetStats();
+			WiiAudioTestStage = AUDIO_TEST_MUSIC_ALL_WAIT;
+			WiiAudioTestStageTime = Now;
+			if( !Started )
+			{
+				WiiAudioTestReport( "music_all_load", 0, WiiAudioTestMusicIndex, WiiAudioTestMusicCount );
+				WiiAudioTestClientSetMusic( NULL, 255, MTRAN_Instant );
+				WiiAudioTestStageTime = Now-2.0;
+			}
+		}
+		break;
+	case AUDIO_TEST_MUSIC_ALL_WAIT:
+		if( Now-WiiAudioTestStageTime >= 2.0 )
+		{
+			WiiAudioGetStats( Stats );
+			UMusic* Music = WiiAudioTestMusic[WiiAudioTestMusicIndex];
+			WiiAudioTestClientSetMusic( NULL, 255, MTRAN_Instant );
+			DWORD Mem1After = appWiiMalloc().Mem1Free();
+			DWORD Mem2After = appWiiMalloc().Mem2Free();
+			printf( "UTW_AUDIO music_all name=%s channels=%d render_max_us=%lu clipped=%lu mem1=%lu/%lu mem2=%lu/%lu\n",
+				Music->GetFullName(), WiiAudioTestMusicChannels,
+				(unsigned long)Stats.MusicMaxRenderMicroseconds,
+				(unsigned long)Stats.MusicClippedSamples,
+				(unsigned long)WiiAudioTestMusicMem1Before,(unsigned long)Mem1After,
+				(unsigned long)WiiAudioTestMusicMem2Before,(unsigned long)Mem2After );
+			DWORD Mem1Diff = Mem1After>WiiAudioTestMusicMem1Before
+				? Mem1After-WiiAudioTestMusicMem1Before : WiiAudioTestMusicMem1Before-Mem1After;
+			DWORD Mem2Diff = Mem2After>WiiAudioTestMusicMem2Before
+				? Mem2After-WiiAudioTestMusicMem2Before : WiiAudioTestMusicMem2Before-Mem2After;
+			UBOOL Passed = Stats.MusicSumSquares>0 && !Music->Handle
+				&& Mem1Diff<=4096 && Mem2Diff<=4096;
+			WiiAudioTestReport( "music_all_module", Passed, Stats.MusicSumSquares,
+				((QWORD)Mem1After<<32)|Mem2After );
+			if( ++WiiAudioTestMusicIndex < WiiAudioTestMusicCount )
+			{
+				WiiAudioTestStage = AUDIO_TEST_MUSIC_ALL_START;
+				WiiAudioTestStageTime = Now;
+			}
+			else
+			{
+				WiiAudioTestClientSetMusic( WiiAudioTestMusic[0], 0, MTRAN_Instant );
+				WiiAudioResetStats();
+				WiiAudioLevelChanged = 0;
+				WiiAudioTravelTime = Now;
+				WiiAudioTestEngine->SetClientTravel( WiiAudioTestViewport,
+					TEXT("DM-Deck16][?Game=Botpack.DeathMatchPlus?TimeLimit=0?FragLimit=0"), 0, TRAVEL_Absolute );
+				WiiAudioTestStage = AUDIO_TEST_MUSIC_LEVEL_SOAK;
+				WiiAudioTestStageTime = Now;
+			}
+		}
+		break;
+	case AUDIO_TEST_MUSIC_LEVEL_SOAK:
+		{
+			APlayerPawn* Player = WiiAudioTestViewport ? WiiAudioTestViewport->Actor : NULL;
+			ULevel* Level = Player ? Player->GetLevel() : NULL;
+			const TCHAR* Map = Level && Level->GetOuter() ? Level->GetOuter()->GetName() : TEXT("");
+			if( appStricmp(Map,TEXT("DM-Deck16]["))==0 && !WiiAudioLevelChanged )
+			{
+				WiiAudioLevelChanged = 1;
+				WiiAudioTestPlayer = Player;
+				WiiAudioTestLevel = Level;
+				WiiAudioTravelMapTime = Now;
+			}
+			if( WiiAudioLevelChanged && Now-WiiAudioTravelMapTime >= 3.0 )
+			{
+				WiiAudioGetStats( Stats );
+				WiiAudioTestReport( "music_level_load", Stats.Underruns==0
+					&& Player && Player->Song && WiiAudioTestAudio->CurrentMusic==Player->Song
+					&& Stats.MusicSumSquares>0,
+					Stats.Underruns, Stats.MusicSumSquares );
+				WiiAudioResetStats();
+				WiiAudioTestPlayer = Player;
+				WiiAudioTestLevel = Level;
+				WiiAudioTestFindSounds();
+				WiiAudioTestAudio->PlaySound( WiiAudioTestPlayer, 600000+SLOT_Interface*2,
+					WiiAudioTestSound, WiiAudioTestPlayer->Location, 0.5f, 1600.f, 1.f );
+				WiiAudioTestUpdateAudio();
+				WiiAudioTestPlayer = Player;
+				WiiAudioTestLevel = Level;
+				WiiAudioTestStage = AUDIO_TEST_MUSIC_FINAL_MIX_WAIT;
+				WiiAudioTestStageTime = Now;
+			}
+			else if( Now-WiiAudioTestStageTime > 60.0 )
+			{
+				WiiAudioTestReport( "music_level_load_timeout", 0 );
 				WiiAudioTestFinish();
 			}
+		}
+		break;
+	case AUDIO_TEST_MUSIC_FINAL_MIX_WAIT:
+		if( Now-WiiAudioTestStageTime >= 0.35 )
+		{
+			WiiAudioGetStats( Stats );
+			WiiAudioTestReport( "music_final_mix", Stats.MaxMixMicroseconds<21000
+				&& Stats.MusicSumSquares>0, Stats.MaxMixMicroseconds, Stats.MusicSumSquares );
+			WiiAudioStopAll();
+			WiiAudioTestClientSetMusic( NULL, 255, MTRAN_Instant );
+			WiiAudioTestFinish();
 		}
 		break;
 	case AUDIO_TEST_DONE:

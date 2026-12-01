@@ -1,11 +1,66 @@
 #include "WiiAudio.h"
 
+#include <string.h>
+
+extern "C" void* WiiXmpMalloc( size_t Size )
+{
+	return appMalloc( (DWORD)(Size ? Size : 1), TEXT("libxmp") );
+}
+
+extern "C" void* WiiXmpCalloc( size_t Count, size_t Size )
+{
+	if( Count && Size > ((size_t)0xffffffffu)/Count )
+		return NULL;
+	size_t Total = Count*Size;
+	void* Memory = WiiXmpMalloc( Total );
+	if( Memory )
+		memset( Memory, 0, Total ? Total : 1 );
+	return Memory;
+}
+
+extern "C" void* WiiXmpRealloc( void* Memory, size_t Size )
+{
+	if( !Size )
+	{
+		if( Memory )
+			appFree( Memory );
+		return NULL;
+	}
+	if( !Memory )
+		return WiiXmpMalloc( Size );
+	return appRealloc( Memory, (DWORD)Size, TEXT("libxmp") );
+}
+
+extern "C" void WiiXmpFree( void* Memory )
+{
+	if( Memory )
+		appFree( Memory );
+}
+
+extern "C" char* WiiXmpStrdup( const char* Text )
+{
+	if( !Text )
+		return NULL;
+	size_t Length = strlen( Text );
+	size_t Bytes = Length+1;
+	char* Copy = (char*)WiiXmpMalloc( Bytes );
+	if( Copy )
+		memcpy( Copy, Text, Bytes );
+	return Copy;
+}
+
 
 IMPLEMENT_CLASS(UWiiAudioSubsystem);
 
 static FWiiAudioSample* WiiAudioSamples = NULL;
 static const void* WiiAudioRegistering = (const void*)-1;
 static const void* WiiAudioBadSample = (const void*)-2;
+static const void* WiiAudioBadMusic = (const void*)-3;
+
+static INT WiiAudioMusicGain( BYTE Volume, FLOAT Fade )
+{
+	return Clamp<INT>( (INT)(Volume * Max(Fade,0.f) * (32768.f/255.f)), 0, 32768 );
+}
 
 static _WORD WiiAudioReadLE16( const BYTE* Data )
 {
@@ -108,7 +163,11 @@ UWiiAudioSubsystem::FPlayingSound::FPlayingSound( AActor* InActor, INT InId, USo
 {}
 
 UWiiAudioSubsystem::UWiiAudioSubsystem()
-:	Viewport(NULL)
+:	CurrentMusic(NULL)
+,	CurrentSection(255)
+,	MusicFade(1.f)
+,	LastTime(appSeconds())
+,	Viewport(NULL)
 ,	FreeSlot(0)
 ,	Initialized(0)
 {}
@@ -143,6 +202,7 @@ void UWiiAudioSubsystem::PostEditChange()
 	ClampConfig();
 	for( INT i=Channels; i<WII_AUDIO_VOICES; ++i )
 		StopSound( i );
+	WiiAudioMusicSetGain( WiiAudioMusicGain(MusicVolume,MusicFade) );
 	unguard;
 }
 
@@ -172,10 +232,21 @@ void UWiiAudioSubsystem::SetViewport( UViewport* InViewport )
 	guard(UWiiAudioSubsystem::SetViewport);
 	for( INT i=0; i<Channels; ++i )
 		StopSound( i );
+	UBOOL ChangedViewport = Viewport != InViewport;
+	if( ChangedViewport )
+	{
+		for( TObjectIterator<UMusic> It; It; ++It )
+			if( It->Handle )
+				UnregisterMusic( *It );
+		CurrentMusic = NULL;
+		CurrentSection = 255;
+	}
 	Viewport = InViewport;
+	LastTime = appSeconds();
 	if( !Viewport )
 		return;
-	if( Viewport->Actor && Viewport->Actor->Song && Viewport->Actor->Transition==MTRAN_None )
+	if( ChangedViewport && Viewport->Actor && Viewport->Actor->Song
+	&& Viewport->Actor->Transition==MTRAN_None )
 		Viewport->Actor->Transition = MTRAN_Instant;
 	for( TObjectIterator<USound> It; It; ++It )
 		if( It->Handle != WiiAudioRegistering )
@@ -193,8 +264,19 @@ UViewport* UWiiAudioSubsystem::GetViewport()
 UBOOL UWiiAudioSubsystem::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 {
 	guard(UWiiAudioSubsystem::Exec);
-	(void)Cmd;
-	(void)Ar;
+	const TCHAR* Str = Cmd;
+	if( ParseCommand(&Str,TEXT("MUSICORDER")) )
+	{
+		INT Order = appAtoi( Str );
+		if( CurrentMusic && CurrentMusic->Handle && CurrentMusic->Handle!=WiiAudioBadMusic )
+		{
+			if( WiiAudioMusicPlay(CurrentMusic->Handle,Order) )
+				CurrentSection = (BYTE)Min(Order,254);
+			else
+				Ar.Logf( TEXT("MUSICORDER %d is outside the module order list"), Order );
+		}
+		return 1;
+	}
 	return 0;
 	unguard;
 }
@@ -202,8 +284,7 @@ UBOOL UWiiAudioSubsystem::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 void UWiiAudioSubsystem::RegisterMusic( UMusic* Music )
 {
 	guard(UWiiAudioSubsystem::RegisterMusic);
-	if( Music )
-		Music->Data.Unload();
+	(void)Music;
 	unguard;
 }
 
@@ -211,7 +292,17 @@ void UWiiAudioSubsystem::UnregisterMusic( UMusic* Music )
 {
 	guard(UWiiAudioSubsystem::UnregisterMusic);
 	if( Music )
-		Music->Data.Unload();
+	{
+		if( Music->Handle && Music->Handle!=WiiAudioBadMusic )
+			WiiAudioMusicUnload( Music->Handle );
+		Music->Handle = NULL;
+		if( CurrentMusic==Music )
+		{
+			CurrentMusic = NULL;
+			CurrentSection = 255;
+			WiiAudioMusicSetGain( 0 );
+		}
+	}
 	unguard;
 }
 
@@ -413,6 +504,9 @@ void UWiiAudioSubsystem::Update( FPointRegion Region, FCoords& Coords )
 	(void)Region;
 	if( !Viewport || !Viewport->Actor )
 		return;
+	DOUBLE Now = appSeconds();
+	DOUBLE DeltaTime = Clamp<DOUBLE>( Now-LastTime, 0.0, 1.0 );
+	LastTime = Now;
 	AActor* ViewActor = Viewport->Actor->ViewTarget ? Viewport->Actor->ViewTarget : Viewport->Actor;
 	ULevel* Level = Viewport->Actor->GetLevel();
 	UBOOL Realtime = Viewport->IsRealtime() && Level && Level->GetLevelInfo()->Pauser==TEXT("");
@@ -516,6 +610,54 @@ void UWiiAudioSubsystem::Update( FPointRegion Region, FCoords& Coords )
 		else
 			Playing.Handle = WiiAudioStart( Sample, Step, GainLeft, GainRight );
 	}
+	APlayerPawn* Player = Viewport->Actor;
+	if( Player->Transition!=MTRAN_None )
+	{
+		UBOOL ChangeMusic = CurrentMusic!=Player->Song;
+		if( CurrentMusic )
+		{
+			FLOAT Rate = Player->Transition==MTRAN_Fade ? 1.f : Player->Transition==MTRAN_SlowFade ? 0.2f
+				: Player->Transition==MTRAN_FastFade ? 3.f : 0.f;
+			UBOOL Ready = CurrentSection==255 || Rate==0.f;
+			if( !Ready )
+			{
+				MusicFade -= (FLOAT)DeltaTime*Rate;
+				Ready = MusicFade < -Rate*0.08f;
+			}
+			if( Ready )
+			{
+				if( ChangeMusic )
+					UnregisterMusic( CurrentMusic );
+				CurrentMusic = NULL;
+			}
+		}
+		if( !CurrentMusic )
+		{
+			MusicFade = 1.f;
+			CurrentMusic = Player->Song;
+			CurrentSection = Player->SongSection;
+			if( CurrentMusic && !CurrentMusic->Handle )
+			{
+				CurrentMusic->Data.Load();
+				void* Context = CurrentMusic->Data.Num()
+					? WiiAudioMusicLoad( &CurrentMusic->Data(0), CurrentMusic->Data.Num() ) : NULL;
+				CurrentMusic->Data.Unload();
+				CurrentMusic->Handle = Context ? Context : (void*)WiiAudioBadMusic;
+				if( !Context )
+					debugf( NAME_DevMusic, TEXT("Wii audio cannot load %s"), CurrentMusic->GetFullName() );
+			}
+			if( CurrentMusic && CurrentMusic->Handle!=WiiAudioBadMusic )
+			{
+				if( CurrentSection==255 )
+					WiiAudioMusicStop( CurrentMusic->Handle );
+				else if( !WiiAudioMusicPlay(CurrentMusic->Handle,CurrentSection) )
+					debugf( NAME_DevMusic, TEXT("Wii audio: no order %d in %s"), CurrentSection, CurrentMusic->GetFullName() );
+			}
+			Player->Transition = MTRAN_None;
+		}
+	}
+	WiiAudioMusicSetGain( CurrentMusic && CurrentSection!=255
+		? WiiAudioMusicGain(MusicVolume,MusicFade) : 0 );
 	unguard;
 }
 
@@ -547,6 +689,10 @@ void UWiiAudioSubsystem::Destroy()
 		UMusic::Audio = NULL;
 	Viewport = NULL;
 	WiiAudioMixerShutdown();
+	for( TObjectIterator<UMusic> It; It; ++It )
+		if( It->Handle )
+			UnregisterMusic( *It );
+	CurrentMusic = NULL;
 	WiiAudioFreeAllSamples();
 	Initialized = 0;
 	Super::Destroy();

@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 IMAGE="$(printenv DOLPHIN_IMAGE)"
 [ -n "$IMAGE" ] || IMAGE=ut99wii-dolphin:2506
 TIMEOUT="$(printenv TIMEOUT)"
-[ -n "$TIMEOUT" ] || TIMEOUT=900
+[ -n "$TIMEOUT" ] || TIMEOUT=1200
 RENDEV="$(printenv RENDEV)"
 [ -n "$RENDEV" ] || RENDEV=Null
 case "$RENDEV" in

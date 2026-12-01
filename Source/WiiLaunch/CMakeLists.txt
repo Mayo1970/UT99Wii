@@ -58,7 +58,7 @@ endif()
 set(LINK_PACKAGES ${INSTALL_TARGETS})
 target_link_libraries(${PROJECT_NAME} PRIVATE
   -Wl,--whole-archive ${LINK_PACKAGES} -Wl,--no-whole-archive
-  fat wiiuse bte wiikeyboard asnd ogc m pthread
+  xmplite fat wiiuse bte wiikeyboard asnd ogc m pthread
 )
 
 find_program(WII_ELF2DOL elf2dol HINTS "${DEVKITPRO}/tools/bin")

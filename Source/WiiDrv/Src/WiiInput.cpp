@@ -1,0 +1,808 @@
+#include "WiiDrv.h"
+#include "WiiInput.h"
+#include "UnCon.h"
+
+#include <ogc/pad.h>
+#include <wiiuse/wpad.h>
+#include <math.h>
+#include <string.h>
+
+IMPLEMENT_CLASS(UWiiInput);
+
+void UWiiInput::StaticConstructor()
+{
+	guard(UWiiInput::StaticConstructor);
+	new(GetClass(),TEXT("IRDeadZone"),RF_Public)UFloatProperty(CPP_PROPERTY(IRDeadZone),TEXT("WiiInput"),CPF_Config);
+	new(GetClass(),TEXT("IRSensitivity"),RF_Public)UFloatProperty(CPP_PROPERTY(IRSensitivity),TEXT("WiiInput"),CPF_Config);
+	new(GetClass(),TEXT("IRMaxDelta"),RF_Public)UFloatProperty(CPP_PROPERTY(IRMaxDelta),TEXT("WiiInput"),CPF_Config);
+	new(GetClass(),TEXT("IRYawRange"),RF_Public)UFloatProperty(CPP_PROPERTY(IRYawRange),TEXT("WiiInput"),CPF_Config);
+	new(GetClass(),TEXT("IRPitchRange"),RF_Public)UFloatProperty(CPP_PROPERTY(IRPitchRange),TEXT("WiiInput"),CPF_Config);
+	new(GetClass(),TEXT("ScaleXYZ"),RF_Public)UFloatProperty(CPP_PROPERTY(ScaleXYZ),TEXT("WiiInput"),CPF_Config);
+	new(GetClass(),TEXT("ScaleRUV"),RF_Public)UFloatProperty(CPP_PROPERTY(ScaleRUV),TEXT("WiiInput"),CPF_Config);
+	IRDeadZone = 40.f;
+	IRSensitivity = 0.15f;
+	IRMaxDelta = 25.f;
+	IRYawRange = 50.f;
+	IRPitchRange = 30.f;
+	ScaleXYZ = 1000.f;
+	ScaleRUV = 2000.f;
+	unguard;
+}
+
+#ifdef UT99WII_INPUT_TEST
+static FWiiRawPads* GTestRawPads = NULL;
+static BYTE GTestEvents[IK_MAX][IST_MAX];
+static FLOAT GTestDeltas[IK_MAX][IST_MAX];
+
+void WiiInputSetTestOverride( FWiiRawPads* Raw )
+{
+	guard(WiiInputSetTestOverride);
+	GTestRawPads = Raw;
+	unguard;
+}
+
+void WiiInputTestClearEvents()
+{
+	appMemzero( GTestEvents, sizeof(GTestEvents) );
+	appMemzero( GTestDeltas, sizeof(GTestDeltas) );
+}
+
+UBOOL WiiInputTestWasSent( INT Key, EInputAction Action )
+{
+	return Key>0 && Key<IK_MAX && Action>=IST_None && Action<IST_MAX && GTestEvents[Key][Action];
+}
+
+FLOAT WiiInputTestLastDelta( INT Key, EInputAction Action )
+{
+	return Key>0 && Key<IK_MAX && Action>=IST_None && Action<IST_MAX ? GTestDeltas[Key][Action] : 0.f;
+}
+#endif
+
+static FLOAT WiiClamp( FLOAT Value, FLOAT MinValue, FLOAT MaxValue )
+{
+	return Value < MinValue ? MinValue : Value > MaxValue ? MaxValue : Value;
+}
+
+static FLOAT WiiNonnegative( FLOAT Value )
+{
+	return Value>=0.f && Value==Value && Value<1000000.f ? Value : 0.f;
+}
+
+static void WiiPolarStick( FLOAT Mag, FLOAT Ang, FLOAT& X, FLOAT& Y, FLOAT& Length )
+{
+	X = Y = Length = 0.f;
+	if( !(Mag>0.15f) || !(Ang==Ang) )
+		return;
+
+	FLOAT Scaled = WiiClamp( (Mag-0.15f)/0.85f, 0.f, 1.f );
+	FLOAT Radians = Ang * (3.14159265358979323846f/180.f);
+	X = sinf(Radians) * Scaled;
+	Y = cosf(Radians) * Scaled;
+	Length = Scaled;
+}
+
+static void WiiRadialStick( INT RawX, INT RawY, FLOAT Range, FLOAT& X, FLOAT& Y, FLOAT& Length )
+{
+	X = Y = Length = 0.f;
+	FLOAT Magnitude = sqrtf((FLOAT)(RawX*RawX + RawY*RawY));
+	if( !(Magnitude>20.f) )
+		return;
+
+	FLOAT Scaled = WiiClamp( (Magnitude-20.f)/(Range-20.f), 0.f, 1.f );
+	X = ((FLOAT)RawX/Magnitude) * Scaled;
+	Y = ((FLOAT)RawY/Magnitude) * Scaled;
+	Length = Scaled;
+}
+
+static void WiiSelectStick( FLOAT X, FLOAT Y, FLOAT Length, FLOAT& BestX, FLOAT& BestY, FLOAT& BestLength )
+{
+	if( Length > BestLength )
+	{
+		BestX = X;
+		BestY = Y;
+		BestLength = Length;
+	}
+}
+
+static UBOOL GWiimoteReady[4];
+
+void WiiInputReadHardware( FWiiRawPads& Raw )
+{
+	guard(WiiInputReadHardware);
+	appMemzero( &Raw, sizeof(Raw) );
+#ifdef UT99WII_INPUT_TEST
+	if( GTestRawPads )
+	{
+		Raw = *GTestRawPads;
+		return;
+	}
+#endif
+
+	for( INT Channel=0; Channel<4; ++Channel )
+	{
+		u32 Expansion = WPAD_EXP_NONE;
+		if( WPAD_Probe(Channel,&Expansion)!=WPAD_ERR_NONE )
+		{
+			GWiimoteReady[Channel] = 0;
+			continue;
+		}
+		// libogc resets the IR resolution on each connect and ignores both calls before one.
+		if( !GWiimoteReady[Channel] )
+		{
+			GWiimoteReady[Channel] = 1;
+			WPAD_SetDataFormat( Channel, WPAD_FMT_BTNS_ACC_IR );
+			WPAD_SetVRes( Channel, 640, 480 );
+		}
+
+		WPADData* Data = WPAD_Data(Channel);
+		if( !Data )
+			continue;
+
+		FWiiRawWiimote& Pad = Raw.Wiimote[Channel];
+		Pad.Connected = 1;
+		Pad.Held = WPAD_ButtonsHeld(Channel);
+		Pad.Expansion = (INT)Expansion;
+		if( Expansion==WPAD_EXP_NUNCHUK )
+		{
+			Pad.NunchukMag = Data->exp.nunchuk.js.mag;
+			Pad.NunchukAng = Data->exp.nunchuk.js.ang;
+		}
+		else if( Expansion==WPAD_EXP_CLASSIC )
+		{
+			Pad.ClassicLeftMag = Data->exp.classic.ljs.mag;
+			Pad.ClassicLeftAng = Data->exp.classic.ljs.ang;
+			Pad.ClassicRightMag = Data->exp.classic.rjs.mag;
+			Pad.ClassicRightAng = Data->exp.classic.rjs.ang;
+		}
+		Pad.IRValid = Data->ir.valid!=0;
+		Pad.IRSmoothValid = Data->ir.smooth_valid!=0;
+		Pad.IRX = Data->ir.x;
+		Pad.IRY = Data->ir.y;
+		Pad.IRSX = Data->ir.sx;
+		Pad.IRSY = Data->ir.sy;
+		Pad.IRAspect = (INT)Data->ir.aspect;
+		Pad.IROffsetX = Data->ir.offset[0];
+		Pad.IROffsetY = Data->ir.offset[1];
+	}
+
+	DWORD PadMask = WiiDrvGetPadMask();
+	for( INT Channel=0; Channel<4; ++Channel )
+	{
+		if( !(PadMask & (1u<<Channel)) )
+			continue;
+
+		FWiiRawPAD& Pad = Raw.PAD[Channel];
+		Pad.Connected = 1;
+		Pad.Held = PAD_ButtonsHeld(Channel);
+		Pad.StickX = PAD_StickX(Channel);
+		Pad.StickY = PAD_StickY(Channel);
+		Pad.SubStickX = PAD_SubStickX(Channel);
+		Pad.SubStickY = PAD_SubStickY(Channel);
+		Pad.TriggerL = PAD_TriggerL(Channel);
+		Pad.TriggerR = PAD_TriggerR(Channel);
+	}
+	unguard;
+}
+
+static void WiiAddWiimoteButtons( DWORD Held, DWORD& Game, DWORD& Menu )
+{
+	if( Held & WPAD_BUTTON_B ) Game |= WII_GAME_FIRE;
+	if( Held & WPAD_BUTTON_A ) Game |= WII_GAME_ALTFIRE;
+	if( Held & WPAD_BUTTON_MINUS ) Game |= WII_GAME_SCORES;
+	if( Held & WPAD_BUTTON_RIGHT ) Game |= WII_GAME_NEXTWEAPON;
+	if( Held & WPAD_BUTTON_LEFT ) Game |= WII_GAME_PREVWEAPON;
+	if( Held & WPAD_BUTTON_DOWN ) Game |= WII_GAME_TALK;
+	if( Held & WPAD_BUTTON_PLUS ) Game |= WII_GAME_MENU;
+	if( Held & WPAD_BUTTON_UP ) Game |= WII_GAME_EXTRA1;
+	if( Held & WPAD_BUTTON_1 ) Game |= WII_GAME_EXTRA2;
+	if( Held & WPAD_BUTTON_2 ) Game |= WII_GAME_EXTRA3;
+
+	if( Held & WPAD_BUTTON_A ) Menu |= WII_MENU_CLICK;
+	if( Held & (WPAD_BUTTON_B|WPAD_BUTTON_PLUS) ) Menu |= WII_MENU_BACK;
+	if( Held & WPAD_BUTTON_1 ) Menu |= WII_MENU_ENTER;
+	if( Held & WPAD_BUTTON_2 ) Menu |= WII_MENU_RIGHTCLICK;
+	if( Held & WPAD_BUTTON_UP ) Menu |= WII_MENU_UP;
+	if( Held & WPAD_BUTTON_DOWN ) Menu |= WII_MENU_DOWN;
+	if( Held & WPAD_BUTTON_LEFT ) Menu |= WII_MENU_LEFT;
+	if( Held & WPAD_BUTTON_RIGHT ) Menu |= WII_MENU_RIGHT;
+}
+
+static void WiiAddClassicButtons( DWORD Held, DWORD& Game, DWORD& Menu )
+{
+	if( Held & WPAD_CLASSIC_BUTTON_ZR ) Game |= WII_GAME_FIRE;
+	if( Held & WPAD_CLASSIC_BUTTON_ZL ) Game |= WII_GAME_ALTFIRE;
+	if( Held & WPAD_CLASSIC_BUTTON_B ) Game |= WII_GAME_JUMP;
+	if( Held & WPAD_CLASSIC_BUTTON_A ) Game |= WII_GAME_CROUCH;
+	if( Held & WPAD_CLASSIC_BUTTON_FULL_R ) Game |= WII_GAME_NEXTWEAPON;
+	if( Held & WPAD_CLASSIC_BUTTON_FULL_L ) Game |= WII_GAME_PREVWEAPON;
+	if( Held & WPAD_CLASSIC_BUTTON_MINUS ) Game |= WII_GAME_SCORES;
+	if( Held & WPAD_CLASSIC_BUTTON_X ) Game |= WII_GAME_TALK;
+	if( Held & WPAD_CLASSIC_BUTTON_PLUS ) Game |= WII_GAME_MENU;
+	if( Held & WPAD_CLASSIC_BUTTON_Y ) Game |= WII_GAME_EXTRA1;
+	if( Held & WPAD_CLASSIC_BUTTON_UP ) Game |= WII_GAME_EXTRA2;
+	if( Held & WPAD_CLASSIC_BUTTON_DOWN ) Game |= WII_GAME_EXTRA3;
+	if( Held & WPAD_CLASSIC_BUTTON_LEFT ) Game |= WII_GAME_EXTRA4;
+	if( Held & WPAD_CLASSIC_BUTTON_RIGHT ) Game |= WII_GAME_EXTRA5;
+
+	if( Held & (WPAD_CLASSIC_BUTTON_A|WPAD_CLASSIC_BUTTON_ZR) ) Menu |= WII_MENU_CLICK;
+	if( Held & (WPAD_CLASSIC_BUTTON_B|WPAD_CLASSIC_BUTTON_PLUS) ) Menu |= WII_MENU_BACK;
+	if( Held & WPAD_CLASSIC_BUTTON_X ) Menu |= WII_MENU_ENTER;
+	if( Held & WPAD_CLASSIC_BUTTON_Y ) Menu |= WII_MENU_RIGHTCLICK;
+	if( Held & WPAD_CLASSIC_BUTTON_UP ) Menu |= WII_MENU_UP;
+	if( Held & WPAD_CLASSIC_BUTTON_DOWN ) Menu |= WII_MENU_DOWN;
+	if( Held & WPAD_CLASSIC_BUTTON_LEFT ) Menu |= WII_MENU_LEFT;
+	if( Held & WPAD_CLASSIC_BUTTON_RIGHT ) Menu |= WII_MENU_RIGHT;
+}
+
+static void WiiAddPADButtons( const FWiiRawPAD& Pad, DWORD& Game, DWORD& Menu )
+{
+	if( (Pad.Held & PAD_TRIGGER_R) || Pad.TriggerR>100 ) Game |= WII_GAME_FIRE;
+	if( (Pad.Held & PAD_TRIGGER_L) || Pad.TriggerL>100 ) Game |= WII_GAME_ALTFIRE;
+	if( Pad.Held & PAD_BUTTON_A ) Game |= WII_GAME_JUMP;
+	if( Pad.Held & PAD_BUTTON_B ) Game |= WII_GAME_CROUCH;
+	if( Pad.Held & PAD_TRIGGER_Z ) Game |= WII_GAME_NEXTWEAPON;
+	if( Pad.Held & PAD_BUTTON_LEFT ) Game |= WII_GAME_PREVWEAPON;
+	if( Pad.Held & PAD_BUTTON_DOWN ) Game |= WII_GAME_SCORES;
+	if( Pad.Held & PAD_BUTTON_UP ) Game |= WII_GAME_TALK;
+	if( Pad.Held & PAD_BUTTON_START ) Game |= WII_GAME_MENU;
+	if( Pad.Held & PAD_BUTTON_X ) Game |= WII_GAME_EXTRA1;
+	if( Pad.Held & PAD_BUTTON_Y ) Game |= WII_GAME_EXTRA2;
+	if( Pad.Held & PAD_BUTTON_RIGHT ) Game |= WII_GAME_EXTRA3;
+
+	if( (Pad.Held & PAD_BUTTON_A) || (Pad.Held & PAD_TRIGGER_R) || Pad.TriggerR>100 ) Menu |= WII_MENU_CLICK;
+	if( (Pad.Held & PAD_BUTTON_B) || (Pad.Held & PAD_BUTTON_START) ) Menu |= WII_MENU_BACK;
+	if( Pad.Held & PAD_BUTTON_X ) Menu |= WII_MENU_ENTER;
+	if( Pad.Held & PAD_BUTTON_Y ) Menu |= WII_MENU_RIGHTCLICK;
+	if( Pad.Held & PAD_BUTTON_UP ) Menu |= WII_MENU_UP;
+	if( Pad.Held & PAD_BUTTON_DOWN ) Menu |= WII_MENU_DOWN;
+	if( Pad.Held & PAD_BUTTON_LEFT ) Menu |= WII_MENU_LEFT;
+	if( Pad.Held & PAD_BUTTON_RIGHT ) Menu |= WII_MENU_RIGHT;
+}
+
+void WiiInputMerge( const FWiiRawPads& Raw, FWiiPadFrame& Frame )
+{
+	guard(WiiInputMerge);
+	appMemzero( &Frame, sizeof(Frame) );
+	FLOAT BestMove = 0.f;
+	FLOAT BestLook = 0.f;
+	UBOOL FoundPointer = 0;
+
+	for( INT Channel=0; Channel<4; ++Channel )
+	{
+		const FWiiRawWiimote& Pad = Raw.Wiimote[Channel];
+		if( !Pad.Connected )
+			continue;
+
+		DWORD Held = Pad.Held & 0x0000ffffu;
+		if( Pad.Expansion==WII_EXP_NUNCHUK )
+			Held |= Pad.Held & 0x00030000u;
+		else if( Pad.Expansion==WII_EXP_CLASSIC )
+			Held |= Pad.Held & 0xffff0000u;
+		WiiAddWiimoteButtons( Held, Frame.GameButtons, Frame.MenuButtons );
+
+		if( Pad.Expansion==WII_EXP_NUNCHUK )
+		{
+			if( Held & WPAD_NUNCHUK_BUTTON_C ) Frame.GameButtons |= WII_GAME_JUMP;
+			if( Held & WPAD_NUNCHUK_BUTTON_Z ) Frame.GameButtons |= WII_GAME_CROUCH;
+			FLOAT X, Y, Length;
+			WiiPolarStick( Pad.NunchukMag, Pad.NunchukAng, X, Y, Length );
+			WiiSelectStick( X, Y, Length, Frame.MoveX, Frame.MoveY, BestMove );
+		}
+		else if( Pad.Expansion==WII_EXP_CLASSIC )
+		{
+			WiiAddClassicButtons( Held, Frame.GameButtons, Frame.MenuButtons );
+			FLOAT X, Y, Length;
+			WiiPolarStick( Pad.ClassicLeftMag, Pad.ClassicLeftAng, X, Y, Length );
+			WiiSelectStick( X, Y, Length, Frame.MoveX, Frame.MoveY, BestMove );
+			WiiPolarStick( Pad.ClassicRightMag, Pad.ClassicRightAng, X, Y, Length );
+			WiiSelectStick( X, Y, Length, Frame.LookX, Frame.LookY, BestLook );
+		}
+
+		if( !FoundPointer && Pad.Expansion!=WII_EXP_CLASSIC )
+		{
+			FoundPointer = 1;
+			if( Pad.IRValid && Pad.IRX==Pad.IRX && Pad.IRY==Pad.IRY )
+			{
+				Frame.IRValid = Frame.IROnScreen = 1;
+				Frame.IRX = Pad.IRX;
+				Frame.IRY = Pad.IRY;
+			}
+			else if( Pad.IRSmoothValid && Pad.IRSX==Pad.IRSX && Pad.IRSY==Pad.IRSY )
+			{
+				FLOAT XS = Pad.IRAspect==WIIUSE_ASPECT_16_9 ? 660.f : 560.f;
+				FLOAT YS = Pad.IRAspect==WIIUSE_ASPECT_16_9 ? 370.f : 420.f;
+				Frame.IRValid = 1;
+				Frame.IRX = ((Pad.IRSX-Pad.IROffsetX)-(1024.f-XS)*0.5f)/XS*640.f;
+				Frame.IRY = ((Pad.IRSY-Pad.IROffsetY)-(768.f-YS)*0.5f)/YS*480.f;
+			}
+		}
+	}
+
+	for( INT Channel=0; Channel<4; ++Channel )
+	{
+		const FWiiRawPAD& Pad = Raw.PAD[Channel];
+		if( !Pad.Connected )
+			continue;
+
+		WiiAddPADButtons( Pad, Frame.GameButtons, Frame.MenuButtons );
+		FLOAT X, Y, Length;
+		WiiRadialStick( Pad.StickX, Pad.StickY, 72.f, X, Y, Length );
+		WiiSelectStick( X, Y, Length, Frame.MoveX, Frame.MoveY, BestMove );
+		WiiRadialStick( Pad.SubStickX, Pad.SubStickY, 64.f, X, Y, Length );
+		WiiSelectStick( X, Y, Length, Frame.LookX, Frame.LookY, BestLook );
+	}
+	unguard;
+}
+
+INT WiiInputScaleIRMouseDelta( FLOAT Delta, FLOAT DeadZone, FLOAT Sensitivity, FLOAT MaxDelta )
+{
+	guard(WiiInputScaleIRMouseDelta);
+	if( !(Delta==Delta) )
+	{
+		return 0;
+	}
+	if( fabsf(Delta)<WiiNonnegative(DeadZone) )
+	{
+		return 0;
+	}
+	INT Result = (INT)WiiClamp( Delta*WiiNonnegative(Sensitivity), -WiiNonnegative(MaxDelta), WiiNonnegative(MaxDelta) );
+	return Result;
+	unguard;
+}
+
+static INT WiiNormalizePitch( INT Pitch )
+{
+	return ((Pitch+32768)&65535)-32768;
+}
+
+void WiiInputApplyIRRotation( INT BaseYaw, INT BasePitch, FLOAT NX, FLOAT NY, FLOAT YawRange, FLOAT PitchRange, UBOOL Invert, INT& AppliedYaw, INT& AppliedPitch, INT& OutYaw, INT& OutPitch )
+{
+	guard(WiiInputApplyIRRotation);
+	INT WantedYaw = (INT)(NX*YawRange*(65536.f/360.f));
+	FLOAT InvertScale = Invert!=0 ? -1.f : 1.f;
+	INT WantedPitch = (INT)(-NY*PitchRange*InvertScale*(65536.f/360.f));
+	INT PreviousAppliedYaw = AppliedYaw;
+	INT SignedBasePitch = WiiNormalizePitch(BasePitch);
+	INT UnappliedPitch = WiiNormalizePitch(SignedBasePitch-AppliedPitch);
+	INT ClampedPitch = WiiNormalizePitch(UnappliedPitch+WantedPitch);
+	ClampedPitch = Clamp( ClampedPitch, -16384, 18000 );
+	AppliedYaw = WantedYaw;
+	AppliedPitch = ClampedPitch-UnappliedPitch;
+	OutYaw = (BaseYaw+WantedYaw-PreviousAppliedYaw) & 65535;
+	OutPitch = ClampedPitch & 65535;
+	unguard;
+}
+
+enum EWiiInputMode
+{
+	WII_MODE_UNKNOWN,
+	WII_MODE_GAME,
+	WII_MODE_MENU,
+	WII_MODE_TYPING
+};
+
+// One Quake 3 count turns 0.11 degree; one UT count at MouseX speed 6 and sensitivity 3 turns 0.152.
+static const FLOAT GIRCountScale = 0.724f;
+
+static UViewport* GInputOwner = NULL;
+static UBOOL GInputUpdating = 0;
+static EWiiInputMode GInputMode = WII_MODE_UNKNOWN;
+static BYTE GHeldKeys[IK_MAX];
+static DWORD GSuppressedWiimote[4];
+static _WORD GSuppressedPAD[4];
+static FWiiRawPads GLastRaw;
+static FLOAT GMenuRepeat[4];
+static UBOOL GIRAcquired = 0;
+static UBOOL GLastIRValid = 0;
+static FLOAT GLastIRX = 0.f;
+static FLOAT GLastIRY = 0.f;
+static APlayerPawn* GIRActor = NULL;
+static INT GIRAppliedYaw = 0;
+static INT GIRAppliedPitch = 0;
+static DOUBLE GLastInputTime = 0.0;
+static FLOAT GAxisState[4];
+
+static void WiiInputEvent( UEngine* Engine, UViewport* Viewport, INT Key, EInputAction Action, FLOAT Delta=0.f )
+{
+#ifdef UT99WII_INPUT_TEST
+	if( Key>0 && Key<IK_MAX && Action>=IST_None && Action<IST_MAX )
+	{
+		GTestEvents[Key][Action] = 1;
+		GTestDeltas[Key][Action] = Delta;
+	}
+#endif
+	if( Engine && Viewport && Key>0 )
+		Engine->InputEvent( Viewport, (EInputKey)Key, Action, Delta );
+}
+
+static void WiiReleaseAllKeys( UEngine* Engine, UViewport* Viewport )
+{
+	for( INT Key=1; Key<IK_MAX; ++Key )
+		if( GHeldKeys[Key] )
+		{
+			GHeldKeys[Key] = 0;
+			WiiInputEvent( Engine, Viewport, Key, IST_Release );
+		}
+}
+
+static FLOAT WiiInputMouseScale( UConsole* Console )
+{
+	if( !Console )
+		return 1.f;
+	for( TFieldIterator<UFloatProperty> It(Console->GetClass()); It; ++It )
+		if( appStricmp(It->GetName(),TEXT("MouseScale"))==0 )
+		{
+			FLOAT Value = *(FLOAT*)((BYTE*)Console+It->Offset);
+			return Value>0.01f && Value==Value ? Value : 1.f;
+		}
+	return 1.f;
+}
+
+static EWiiInputMode WiiInputGetMode( UWiiViewport* Viewport )
+{
+	static const FName NAME_UWindow( TEXT("UWindow") );
+	static const FName NAME_Menuing( TEXT("Menuing") );
+	static const FName NAME_EndMenuing( TEXT("EndMenuing") );
+	static const FName NAME_MenuTyping( TEXT("MenuTyping") );
+	static const FName NAME_KeyMenuing( TEXT("KeyMenuing") );
+	static const FName NAME_Typing( TEXT("Typing") );
+	if( Viewport->Actor && Viewport->Actor->bShowMenu!=0 )
+		return WII_MODE_MENU;
+	UConsole* Console = Viewport->Console;
+	if( Console && Console->GetStateFrame() && Console->GetStateFrame()->StateNode )
+	{
+		FName State = Console->GetStateFrame()->StateNode->GetFName();
+		if( State==NAME_UWindow || State==NAME_Menuing || State==NAME_EndMenuing || State==NAME_MenuTyping || State==NAME_KeyMenuing )
+			return WII_MODE_MENU;
+		if( State==NAME_Typing )
+			return WII_MODE_TYPING;
+	}
+	return WII_MODE_GAME;
+}
+
+static UBOOL WiiInputIsPollingCustomizeWindow()
+{
+	for( FObjectIterator It; It; ++It )
+	{
+		UObject* Object = *It;
+		UBOOL IsCustomize = 0;
+		for( UClass* Class=Object->GetClass(); Class; Class=Class->GetSuperClass() )
+			if( appStricmp(Class->GetName(),TEXT("UMenuCustomizeClientWindow"))==0 )
+			{
+				IsCustomize = 1;
+				break;
+			}
+		if( !IsCustomize )
+			continue;
+
+		for( TFieldIterator<UBoolProperty> Prop(Object->GetClass()); Prop; ++Prop )
+			if( appStricmp(Prop->GetName(),TEXT("bPolling"))==0 )
+				if( (*(BITFIELD*)((BYTE*)Object+Prop->Offset) & Prop->BitMask)!=0 )
+					return 1;
+	}
+	return 0;
+}
+
+static UBOOL WiiInputBuildDownRaw( const FWiiRawPads& Raw, FWiiRawPads& Down )
+{
+	appMemzero( &Down, sizeof(Down) );
+	UBOOL AnyDown = 0;
+	for( INT Channel=0; Channel<4; ++Channel )
+	{
+		const FWiiRawWiimote& Now = Raw.Wiimote[Channel];
+		const FWiiRawWiimote& Before = GLastRaw.Wiimote[Channel];
+		if( !Now.Connected )
+			continue;
+		Down.Wiimote[Channel].Connected = 1;
+		Down.Wiimote[Channel].Expansion = Now.Expansion;
+		Down.Wiimote[Channel].Held = Now.Held & ~(Before.Connected ? Before.Held : 0u);
+		AnyDown |= Down.Wiimote[Channel].Held!=0;
+	}
+	for( INT Channel=0; Channel<4; ++Channel )
+	{
+		const FWiiRawPAD& Now = Raw.PAD[Channel];
+		const FWiiRawPAD& Before = GLastRaw.PAD[Channel];
+		if( !Now.Connected )
+			continue;
+		Down.PAD[Channel].Connected = 1;
+		Down.PAD[Channel].Held = Now.Held & ~(Before.Connected ? Before.Held : 0u);
+		if( Now.TriggerL>100 && (!Before.Connected || Before.TriggerL<=100) )
+			Down.PAD[Channel].TriggerL = Now.TriggerL;
+		if( Now.TriggerR>100 && (!Before.Connected || Before.TriggerR<=100) )
+			Down.PAD[Channel].TriggerR = Now.TriggerR;
+		AnyDown |= Down.PAD[Channel].Held!=0 || Down.PAD[Channel].TriggerL>100 || Down.PAD[Channel].TriggerR>100;
+	}
+	return AnyDown;
+}
+
+static void WiiInputRebindDownButtons( UEngine* Engine, UWiiViewport* Viewport, const FWiiRawPads& Down )
+{
+	FWiiPadFrame Frame;
+	WiiInputMerge( Down, Frame );
+	static const DWORD Masks[] =
+	{
+		WII_GAME_FIRE, WII_GAME_ALTFIRE, WII_GAME_JUMP, WII_GAME_CROUCH,
+		WII_GAME_NEXTWEAPON, WII_GAME_PREVWEAPON, WII_GAME_SCORES, WII_GAME_TALK,
+		WII_GAME_EXTRA1, WII_GAME_EXTRA2, WII_GAME_EXTRA3, WII_GAME_EXTRA4,
+		WII_GAME_EXTRA5, WII_GAME_EXTRA6
+	};
+	for( INT i=0; i<ARRAY_COUNT(Masks); ++i )
+	{
+		if( !(Frame.GameButtons&Masks[i]) )
+			continue;
+		INT Key = i<8 ? IK_Joy1+i : IK_Joy9+(i-8);
+		WiiInputEvent( Engine, Viewport, Key, IST_Press );
+		WiiInputEvent( Engine, Viewport, Key, IST_Release );
+	}
+}
+
+static void WiiInputFilterSuppressed( const FWiiRawPads& Raw, FWiiRawPads& Filtered )
+{
+	Filtered = Raw;
+	for( INT Channel=0; Channel<4; ++Channel )
+	{
+		GSuppressedWiimote[Channel] &= Raw.Wiimote[Channel].Connected ? Raw.Wiimote[Channel].Held : 0;
+		_WORD SuppressedPAD = GSuppressedPAD[Channel] & (Raw.PAD[Channel].Connected ? Raw.PAD[Channel].Held : 0);
+		if( (GSuppressedPAD[Channel]&PAD_TRIGGER_L) && Raw.PAD[Channel].Connected && Raw.PAD[Channel].TriggerL>100 ) SuppressedPAD |= PAD_TRIGGER_L;
+		if( (GSuppressedPAD[Channel]&PAD_TRIGGER_R) && Raw.PAD[Channel].Connected && Raw.PAD[Channel].TriggerR>100 ) SuppressedPAD |= PAD_TRIGGER_R;
+		GSuppressedPAD[Channel] = SuppressedPAD;
+		Filtered.Wiimote[Channel].Held &= ~GSuppressedWiimote[Channel];
+		Filtered.PAD[Channel].Held &= (_WORD)~GSuppressedPAD[Channel];
+		if( GSuppressedPAD[Channel] & PAD_TRIGGER_L ) Filtered.PAD[Channel].TriggerL = 0;
+		if( GSuppressedPAD[Channel] & PAD_TRIGGER_R ) Filtered.PAD[Channel].TriggerR = 0;
+	}
+}
+
+static void WiiInputBuildDesiredKeys( EWiiInputMode Mode, const FWiiPadFrame& Frame, BYTE* Desired )
+{
+	appMemzero( Desired, IK_MAX );
+	if( Mode==WII_MODE_GAME )
+	{
+		static const DWORD Masks[] =
+		{
+			WII_GAME_FIRE, WII_GAME_ALTFIRE, WII_GAME_JUMP, WII_GAME_CROUCH,
+			WII_GAME_NEXTWEAPON, WII_GAME_PREVWEAPON, WII_GAME_SCORES, WII_GAME_TALK,
+			WII_GAME_EXTRA1, WII_GAME_EXTRA2, WII_GAME_EXTRA3, WII_GAME_EXTRA4,
+			WII_GAME_EXTRA5, WII_GAME_EXTRA6
+		};
+		for( INT i=0; i<ARRAY_COUNT(Masks); ++i )
+			if( Frame.GameButtons & Masks[i] )
+				Desired[i<8 ? IK_Joy1+i : IK_Joy9+(i-8)] = 1;
+		if( Frame.GameButtons & WII_GAME_MENU )
+			Desired[IK_Escape] = 1;
+		return;
+	}
+
+	if( Mode==WII_MODE_TYPING )
+	{
+		if( Frame.MenuButtons & (WII_MENU_CLICK|WII_MENU_ENTER) ) Desired[IK_Enter] = 1;
+		if( Frame.MenuButtons & WII_MENU_BACK ) Desired[IK_Escape] = 1;
+		if( Frame.MenuButtons & WII_MENU_UP ) Desired[IK_Up] = 1;
+		if( Frame.MenuButtons & WII_MENU_DOWN ) Desired[IK_Down] = 1;
+		return;
+	}
+
+	if( Frame.MenuButtons & WII_MENU_CLICK ) Desired[IK_LeftMouse] = 1;
+	if( Frame.MenuButtons & WII_MENU_BACK ) Desired[IK_Escape] = 1;
+	if( Frame.MenuButtons & WII_MENU_ENTER ) Desired[IK_Enter] = 1;
+	if( Frame.MenuButtons & WII_MENU_RIGHTCLICK ) Desired[IK_RightMouse] = 1;
+	if( Frame.MenuButtons & WII_MENU_UP ) Desired[IK_Up] = 1;
+	if( Frame.MenuButtons & WII_MENU_DOWN ) Desired[IK_Down] = 1;
+	if( Frame.MenuButtons & WII_MENU_LEFT ) Desired[IK_Left] = 1;
+	if( Frame.MenuButtons & WII_MENU_RIGHT ) Desired[IK_Right] = 1;
+}
+
+static void WiiInputApplyDesiredKeys( UEngine* Engine, UWiiViewport* Viewport, BYTE* Desired, FLOAT DeltaTime, EWiiInputMode Mode )
+{
+	BYTE WasHeld[IK_MAX];
+	appMemcpy( WasHeld, GHeldKeys, sizeof(WasHeld) );
+	for( INT Key=1; Key<IK_MAX; ++Key )
+		if( GHeldKeys[Key] && !Desired[Key] )
+		{
+			GHeldKeys[Key] = 0;
+			WiiInputEvent( Engine, Viewport, Key, IST_Release );
+		}
+	for( INT Key=1; Key<IK_MAX; ++Key )
+		if( Desired[Key] && !GHeldKeys[Key] )
+		{
+			GHeldKeys[Key] = 1;
+			WiiInputEvent( Engine, Viewport, Key, IST_Press );
+		}
+
+	static const INT RepeatKeys[4] = { IK_Up, IK_Down, IK_Left, IK_Right };
+	for( INT i=0; i<4; ++i )
+	{
+		INT Key = RepeatKeys[i];
+		UBOOL Repeat = Mode==WII_MODE_MENU || (Mode==WII_MODE_TYPING && i<2);
+		if( !Repeat || !Desired[Key] )
+		{
+			GMenuRepeat[i] = 0.f;
+			continue;
+		}
+		if( !WasHeld[Key] )
+		{
+			GMenuRepeat[i] = 0.35f;
+			continue;
+		}
+		GMenuRepeat[i] -= DeltaTime;
+		if( GMenuRepeat[i]<=0.f )
+		{
+			WiiInputEvent( Engine, Viewport, Key, IST_Release );
+			WiiInputEvent( Engine, Viewport, Key, IST_Press );
+			GMenuRepeat[i] += 0.1f;
+		}
+	}
+}
+
+static FLOAT WiiInputGetSetting( FLOAT UWiiInput::*Property, FLOAT DefaultValue )
+{
+	UClass* Class = UWiiInput::StaticClass();
+	UWiiInput* Settings = Class ? (UWiiInput*)Class->GetDefaultObject() : NULL;
+	return Settings ? WiiNonnegative(Settings->*Property) : DefaultValue;
+}
+
+void WiiInputUpdate( UEngine* Engine, UWiiViewport* Viewport, UBOOL Reset )
+{
+	guard(WiiInputUpdate);
+	if( Reset )
+	{
+		GAxisState[0] = GAxisState[1] = GAxisState[2] = GAxisState[3] = 0.f;
+		return;
+	}
+	if( GInputUpdating || !Viewport )
+	{
+		return;
+	}
+
+	GInputUpdating = 1;
+	FWiiRawPads Raw;
+	WiiInputReadHardware( Raw );
+	EWiiInputMode Mode = WiiInputGetMode( Viewport );
+	UBOOL ModeChanged = Mode!=GInputMode || GInputOwner!=Viewport;
+	if( ModeChanged )
+	{
+		if( GInputMode==WII_MODE_GAME && Mode!=WII_MODE_GAME && Viewport->Actor && Viewport->Input )
+			Viewport->Input->ResetInput();
+		WiiReleaseAllKeys( Engine, Viewport );
+		for( INT Channel=0; Channel<4; ++Channel )
+		{
+			GSuppressedWiimote[Channel] = Raw.Wiimote[Channel].Connected ? Raw.Wiimote[Channel].Held : 0;
+			GSuppressedPAD[Channel] = Raw.PAD[Channel].Connected ? Raw.PAD[Channel].Held : 0;
+			if( Raw.PAD[Channel].TriggerL>100 ) GSuppressedPAD[Channel] |= PAD_TRIGGER_L;
+			if( Raw.PAD[Channel].TriggerR>100 ) GSuppressedPAD[Channel] |= PAD_TRIGGER_R;
+		}
+		GMenuRepeat[0] = GMenuRepeat[1] = GMenuRepeat[2] = GMenuRepeat[3] = 0.f;
+		GLastIRValid = 0;
+		GInputOwner = Viewport;
+		GInputMode = Mode;
+	}
+
+	DOUBLE Now = appSeconds();
+#ifdef UT99WII_INPUT_TEST
+	FLOAT DeltaTime = 1.f/60.f;
+#else
+	FLOAT DeltaTime = GLastInputTime>0.0 ? (FLOAT)(Now-GLastInputTime) : 0.f;
+	DeltaTime = WiiClamp( DeltaTime, 0.f, 0.1f );
+#endif
+	GLastInputTime = Now;
+
+	if( Mode==WII_MODE_MENU && !ModeChanged )
+	{
+		FWiiRawPads Down;
+		if( WiiInputBuildDownRaw(Raw,Down) && WiiInputIsPollingCustomizeWindow() )
+		{
+			WiiInputRebindDownButtons( Engine, Viewport, Down );
+			for( INT Channel=0; Channel<4; ++Channel )
+			{
+				GSuppressedWiimote[Channel] |= Down.Wiimote[Channel].Held & ~(WPAD_BUTTON_PLUS|WPAD_CLASSIC_BUTTON_PLUS);
+				GSuppressedPAD[Channel] |= Down.PAD[Channel].Held & (_WORD)~PAD_BUTTON_START;
+				if( Down.PAD[Channel].TriggerL>100 ) GSuppressedPAD[Channel] |= PAD_TRIGGER_L;
+				if( Down.PAD[Channel].TriggerR>100 ) GSuppressedPAD[Channel] |= PAD_TRIGGER_R;
+			}
+		}
+	}
+	GLastRaw = Raw;
+
+	FWiiRawPads Filtered;
+	WiiInputFilterSuppressed( Raw, Filtered );
+	FWiiPadFrame Frame;
+	WiiInputMerge( Filtered, Frame );
+	// libogc smooths up from 0,0 on the first dots, so a pointer counts only once it was on the screen.
+	if( !Frame.IRValid || Frame.IROnScreen )
+		GIRAcquired = Frame.IRValid;
+	else if( !GIRAcquired )
+		Frame.IRValid = 0;
+	BYTE Desired[IK_MAX];
+	WiiInputBuildDesiredKeys( Mode, Frame, Desired );
+	WiiInputApplyDesiredKeys( Engine, Viewport, Desired, DeltaTime, Mode );
+
+	FLOAT NX = 0.f, NY = 0.f;
+	if( Mode==WII_MODE_GAME )
+	{
+		FLOAT ScaleXYZ = WiiInputGetSetting( &UWiiInput::ScaleXYZ, 1000.f );
+		FLOAT ScaleRUV = WiiInputGetSetting( &UWiiInput::ScaleRUV, 2000.f );
+		GAxisState[0] = Frame.MoveX * ScaleXYZ * DeltaTime;
+		GAxisState[1] = Frame.MoveY * ScaleXYZ * DeltaTime;
+		GAxisState[2] = Frame.LookX * ScaleRUV * DeltaTime;
+		GAxisState[3] = Frame.LookY * ScaleRUV * DeltaTime;
+		if( GAxisState[0]!=0.f ) WiiInputEvent( Engine, Viewport, IK_JoyX, IST_Axis, GAxisState[0] );
+		if( GAxisState[1]!=0.f ) WiiInputEvent( Engine, Viewport, IK_JoyY, IST_Axis, GAxisState[1] );
+		if( GAxisState[2]!=0.f ) WiiInputEvent( Engine, Viewport, IK_JoyU, IST_Axis, GAxisState[2] );
+		if( GAxisState[3]!=0.f ) WiiInputEvent( Engine, Viewport, IK_JoyV, IST_Axis, GAxisState[3] );
+
+		if( Frame.IRValid )
+		{
+			FLOAT DX = Frame.IRX-320.f;
+			FLOAT DY = Frame.IRY-240.f;
+			NX = WiiClamp( DX/320.f, -1.f, 1.f );
+			NY = WiiClamp( DY/240.f, -1.f, 1.f );
+			FLOAT DeadZone = WiiInputGetSetting( &UWiiInput::IRDeadZone, 40.f );
+			FLOAT Sensitivity = WiiInputGetSetting( &UWiiInput::IRSensitivity, 0.15f );
+			FLOAT MaxDelta = WiiInputGetSetting( &UWiiInput::IRMaxDelta, 25.f );
+			INT MouseX = WiiInputScaleIRMouseDelta( DX, DeadZone, Sensitivity, MaxDelta );
+			INT MouseY = WiiInputScaleIRMouseDelta( DY, DeadZone, Sensitivity, MaxDelta );
+			// Mouse smoothing keeps an idle axis turning for as long as the other axis moves.
+			if( Viewport->Actor && !MouseX )
+				Viewport->Actor->SmoothMouseX = Viewport->Actor->BorrowedMouseX = 0.f;
+			if( Viewport->Actor && !MouseY )
+				Viewport->Actor->SmoothMouseY = Viewport->Actor->BorrowedMouseY = 0.f;
+			if( MouseX ) WiiInputEvent( Engine, Viewport, IK_MouseX, IST_Axis, MouseX*GIRCountScale );
+			if( MouseY ) WiiInputEvent( Engine, Viewport, IK_MouseY, IST_Axis, -MouseY*GIRCountScale );
+		}
+
+		GLastIRValid = Frame.IRValid;
+		GLastIRX = Frame.IRX;
+		GLastIRY = Frame.IRY;
+	}
+	else if( Mode==WII_MODE_MENU )
+	{
+		FLOAT MouseScale = WiiInputMouseScale( Viewport->Console );
+		if( Frame.IRValid && GLastIRValid )
+		{
+			FLOAT DX = (Frame.IRX-GLastIRX) * ((FLOAT)Viewport->SizeX/640.f) / MouseScale;
+			FLOAT DY = (Frame.IRY-GLastIRY) * ((FLOAT)Viewport->SizeY/480.f) / MouseScale;
+			if( DX!=0.f ) WiiInputEvent( Engine, Viewport, IK_MouseX, IST_Axis, DX );
+			if( DY!=0.f ) WiiInputEvent( Engine, Viewport, IK_MouseY, IST_Axis, -DY );
+		}
+		if( Frame.IRValid )
+		{
+			GLastIRValid = 1;
+			GLastIRX = Frame.IRX;
+			GLastIRY = Frame.IRY;
+		}
+		else
+			GLastIRValid = 0;
+
+		FLOAT MouseX = WiiClamp( Frame.MoveX+Frame.LookX, -1.f, 1.f );
+		FLOAT MouseY = WiiClamp( Frame.MoveY+Frame.LookY, -1.f, 1.f );
+		FLOAT CursorX = MouseX*380.f*DeltaTime/MouseScale;
+		FLOAT CursorY = MouseY*380.f*DeltaTime/MouseScale;
+		if( CursorX!=0.f ) WiiInputEvent( Engine, Viewport, IK_MouseX, IST_Axis, CursorX );
+		if( CursorY!=0.f ) WiiInputEvent( Engine, Viewport, IK_MouseY, IST_Axis, -CursorY );
+	}
+	else
+		GLastIRValid = 0;
+
+	APlayerPawn* Actor = Viewport->Actor;
+	if( Actor!=GIRActor )
+	{
+		GIRActor = Actor;
+		GIRAppliedYaw = GIRAppliedPitch = 0;
+	}
+	else if( Actor )
+	{
+		ULevel* Level = Actor->GetLevel();
+		if( Level && Level->GetLevelInfo() && Level->GetLevelInfo()->Pauser==TEXT("") )
+		{
+			FLOAT YawRange = WiiInputGetSetting( &UWiiInput::IRYawRange, 50.f );
+			FLOAT PitchRange = WiiInputGetSetting( &UWiiInput::IRPitchRange, 30.f );
+			INT Yaw, Pitch;
+			WiiInputApplyIRRotation( Actor->ViewRotation.Yaw, Actor->ViewRotation.Pitch, NX, NY, YawRange, PitchRange, Actor->bInvertMouse!=0, GIRAppliedYaw, GIRAppliedPitch, Yaw, Pitch );
+			Actor->ViewRotation.Yaw = Yaw;
+			Actor->ViewRotation.Pitch = Pitch;
+		}
+	}
+
+	GInputUpdating = 0;
+	unguard;
+}

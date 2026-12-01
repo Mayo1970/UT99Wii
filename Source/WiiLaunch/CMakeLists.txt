@@ -32,6 +32,11 @@ if(UT99WII_INPUT_TEST)
   target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_INPUT_TEST)
 endif()
 
+if(UT99WII_AUDIO_TEST)
+  target_sources(${PROJECT_NAME} PRIVATE Src/WiiAudioTest.cpp)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_AUDIO_TEST)
+endif()
+
 if(UT99WII_VIDEO_TEST)
   target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_VIDEO_TEST)
 endif()
@@ -53,7 +58,7 @@ endif()
 set(LINK_PACKAGES ${INSTALL_TARGETS})
 target_link_libraries(${PROJECT_NAME} PRIVATE
   -Wl,--whole-archive ${LINK_PACKAGES} -Wl,--no-whole-archive
-  fat wiiuse bte wiikeyboard ogc m pthread
+  fat wiiuse bte wiikeyboard asnd ogc m pthread
 )
 
 find_program(WII_ELF2DOL elf2dol HINTS "${DEVKITPRO}/tools/bin")

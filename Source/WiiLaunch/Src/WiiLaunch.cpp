@@ -23,6 +23,11 @@
 void WiiInputTestInit( UEngine* Engine );
 UBOOL WiiInputTestTick( UEngine* Engine, INT TickCount );
 #endif
+#ifdef UT99WII_AUDIO_TEST
+#include "WiiAudio.h"
+void WiiAudioTestInit( UEngine* Engine );
+UBOOL WiiAudioTestTick( UEngine* Engine );
+#endif
 #if defined(UT99WII_ENDIAN_DUMP) || defined(UT99WII_MEM_TEST)
 #include <fat.h>
 #endif
@@ -445,7 +450,7 @@ static const TCHAR* RunWiiDrvSelfTests( FFileManagerWii& FileManager )
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("GameRenderDevice"),TEXT("GXDrv.GXRenderDevice")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("WindowedRenderDevice"),TEXT("GXDrv.GXRenderDevice")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("RenderDevice"),TEXT("GXDrv.GXRenderDevice")) ||
-		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("AudioDevice"),TEXT("WiiDrv.NullAudioSubsystem")) ||
+		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("AudioDevice"),TEXT("WiiDrv.WiiAudioSubsystem")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("ViewportManager"),TEXT("WiiDrv.WiiClient")) ||
 		!WiiTestConfigEquals(TEXT("Engine.GameEngine"),TEXT("UseSound"),TEXT("True")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("NetworkDevice"),TEXT("IpDrv.TcpNetDriver")) ||
@@ -677,8 +682,11 @@ static void MainLoop( UEngine* Engine )
 	INT TickCount = 0;
 #if !defined(UT99WII_SMOKE_TEST) && !defined(UT99WII_RENDER_SMOKE) && !defined(UT99WII_INPUT_TEST)
 	DOUBLE OldTime = appSeconds();
+#ifndef UT99WII_AUDIO_TEST
 	DOUBLE SecondStartTime = OldTime;
-#elif defined(UT99WII_SMOKE_TEST)
+#endif
+#endif
+#ifdef UT99WII_SMOKE_TEST
 	UClass* BotClass = UObject::StaticLoadClass( APawn::StaticClass(), NULL, TEXT("Botpack.Bot"), NULL, LOAD_NoWarn, NULL );
 	TArray<FWiiSmokeBot> BotSamples;
 	UBOOL AnyBotMoved = 0;
@@ -687,6 +695,9 @@ static void MainLoop( UEngine* Engine )
 #elif defined(UT99WII_INPUT_TEST)
 	Engine->Client->Viewports(0)->Actor->bReadyToPlay = 1;
 	WiiInputTestInit( Engine );
+#elif defined(UT99WII_AUDIO_TEST)
+	Engine->Client->Viewports(0)->Actor->bReadyToPlay = 1;
+	WiiAudioTestInit( Engine );
 #endif
 
 	// URender::DrawWorld swallows the exception, so a critical error must also end the loop.
@@ -719,6 +730,13 @@ static void MainLoop( UEngine* Engine )
 #elif defined(UT99WII_INPUT_TEST)
 		if( WiiInputTestTick( Engine, TickCount++ ) )
 			GIsRequestingExit = 1;
+#elif defined(UT99WII_AUDIO_TEST)
+		if( WiiAudioTestTick( Engine ) )
+			GIsRequestingExit = 1;
+		OldTime = NewTime;
+		++TickCount;
+		FLOAT Sleep = (1.f/60.f) - (FLOAT)(appSeconds()-NewTime);
+		appSleep( Max(0.f,Sleep) );
 #else
 		OldTime = NewTime;
 		++TickCount;
@@ -1024,7 +1042,7 @@ int main( int Argc, char** Argv )
 	FOutputDeviceAnsiError Error;
 	FFeedbackContextAnsi Warn;
 	appWiiMemLog( BootLog, TEXT("Boot") );
-#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST)
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST)
 	// Headless Dolphin has no screen, so send the engine log to its OSReport UART.
 	SYS_STDIO_Report( true );
 #endif
@@ -1032,11 +1050,13 @@ int main( int Argc, char** Argv )
 	if( !HasDataRoot )
 	{
 		printf( "Data root missing. Copy System/Core.u to sd:/apps/ut99wii/ or usb:/apps/ut99wii/.\nPress HOME to exit\n" );
-#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST)
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST)
 	#ifdef UT99WII_RENDER_SMOKE
 		printf( "UTW_RENDER FAIL: missing data root\n" );
 	#elif defined(UT99WII_INPUT_TEST)
 		printf( "UTW_INPUT FAIL: missing data root\n" );
+	#elif defined(UT99WII_AUDIO_TEST)
+		printf( "UTW_AUDIO FAIL missing_data_root 0\n" );
 	#else
 		printf( "UTW_SMOKE FAIL: missing data root\n" );
 	#endif
@@ -1064,7 +1084,7 @@ int main( int Argc, char** Argv )
 		return 1;
 	}
 
-#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_INPUT_TEST)
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST)
 	const TCHAR* CommandLine = TEXT("DM-Deck16][?Game=Botpack.DeathMatchPlus?TimeLimit=0?FragLimit=0 INI=UnrealTournament.ini USERINI=User.ini");
 #else
 	// The engine reads a first token with no dash as the map URL.
@@ -1100,6 +1120,9 @@ int main( int Argc, char** Argv )
 #endif
 #ifdef UT99WII_INPUT_TEST
 		printf( "UTW_INPUT FAIL: engine startup or tick error\n" );
+#endif
+#ifdef UT99WII_AUDIO_TEST
+		printf( "UTW_AUDIO FAIL engine_startup_or_tick 0\n" );
 #endif
 	}
 	WiiDrvShutdown( &WiiLogFile );

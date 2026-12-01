@@ -80,14 +80,18 @@ static void WriteWaveSample16( BYTE* Data, SWORD Value )
 }
 
 #ifdef PLATFORM_BIG_ENDIAN
-static BYTE* FindWaveChunk( BYTE* Cursor, BYTE* End, DWORD ChunkID, DWORD& ChunkLength )
+static BYTE* FindWaveChunk( BYTE* Cursor, BYTE* End, DWORD ChunkID, DWORD& ChunkLength, UBOOL TruncateOversized=0 )
 {
 	while( End - Cursor >= (INT)sizeof(FRiffChunkOld) )
 	{
 		DWORD Length = ReadWaveLE32( Cursor + STRUCT_OFFSET(FRiffChunkOld,ChunkLen) );
 		DWORD Available = End - Cursor - sizeof(FRiffChunkOld);
 		if( Length > Available )
-			return NULL;
+		{
+			if( !TruncateOversized )
+				return NULL;
+			Length = Available;
+		}
 		if( ReadWaveLE32(Cursor) == ChunkID )
 		{
 			ChunkLength = Length;
@@ -222,7 +226,7 @@ FLOAT FSoundData::GetPeriod()
 		INT SPS = ReadWaveDword(WaveInfo.pSamplesPerSec);
 		INT Channels = ReadWaveWord(WaveInfo.pChannels);
 		INT BitsPerSample = ReadWaveWord(WaveInfo.pBitsPerSample);
-		INT WaveDataSize = ReadWaveDword(WaveInfo.pWaveDataSize);
+		INT WaveDataSize = WaveInfo.SampleDataSize;
 #else
 		INT SPS = *WaveInfo.pSamplesPerSec;
 		INT Channels = *WaveInfo.pChannels;
@@ -409,7 +413,7 @@ UBOOL FWaveModInfo::ReadWaveInfo( TArray<BYTE>& WavData )
 	pBlockAlign     = (_WORD*)(FmtData + STRUCT_OFFSET(FFormatChunk,nBlockAlign));
 	pBitsPerSample  = (_WORD*)(FmtData + STRUCT_OFFSET(FFormatChunk,wBitsPerSample));
 
-	BYTE* DataChunk = FindWaveChunk( WaveStart + sizeof(FRiffWaveHeader), WaveDataEnd, mmioFOURCC('d','a','t','a'), ChunkLength );
+	BYTE* DataChunk = FindWaveChunk( WaveStart + sizeof(FRiffWaveHeader), WaveDataEnd, mmioFOURCC('d','a','t','a'), ChunkLength, 1 );
 	if( !DataChunk )
 		return 0;
 	SampleDataStart = DataChunk + sizeof(FRiffChunkOld);

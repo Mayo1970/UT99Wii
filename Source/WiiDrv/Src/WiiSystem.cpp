@@ -1,6 +1,7 @@
 #include "WiiDrv.h"
 #include "WiiVideo.h"
 #include "WiiUSBInput.h"
+#include "WiiAudio.h"
 #include "FOutputDeviceFile.h"
 
 #include <fat.h>
@@ -142,6 +143,7 @@ static UBOOL SelectRoot( const char* Candidate )
 static void ReturnToLoader()
 {
 	fflush( NULL );
+	WiiAudioStopDMA();
 	WiiDrvUnmount();
 	WiiVideoShutdown();
 	WPAD_Shutdown();

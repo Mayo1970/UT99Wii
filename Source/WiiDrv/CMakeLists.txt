@@ -1,6 +1,6 @@
 project(WiiDrv CXX)
 
-add_library(${PROJECT_NAME} ${LIB_TYPE} Src/WiiSystem.cpp Src/WiiNullDrivers.cpp Src/WiiVideo.cpp)
+add_library(${PROJECT_NAME} ${LIB_TYPE} Src/WiiSystem.cpp Src/WiiNullDrivers.cpp Src/WiiVideo.cpp Src/WiiInput.cpp)
 
 target_include_directories(${PROJECT_NAME}
   PUBLIC
@@ -12,4 +12,8 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE WIIDRV_EXPORTS UPACKAGE_NAME=
 
 if(UT99WII_DRV_TEST)
   target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_DRV_TEST)
+endif()
+
+if(UT99WII_INPUT_TEST)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_INPUT_TEST)
 endif()

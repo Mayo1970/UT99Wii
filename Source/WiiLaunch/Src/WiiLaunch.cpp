@@ -18,6 +18,11 @@
 #if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE)
 #include "GXDrv.h"
 #endif
+#ifdef UT99WII_INPUT_TEST
+#include "WiiInput.h"
+void WiiInputTestInit( UEngine* Engine );
+UBOOL WiiInputTestTick( UEngine* Engine, INT TickCount );
+#endif
 #if defined(UT99WII_ENDIAN_DUMP) || defined(UT99WII_MEM_TEST)
 #include <fat.h>
 #endif
@@ -670,7 +675,7 @@ static void MainLoop( UEngine* Engine )
 
 	GIsRunning = 1;
 	INT TickCount = 0;
-#if !defined(UT99WII_SMOKE_TEST) && !defined(UT99WII_RENDER_SMOKE)
+#if !defined(UT99WII_SMOKE_TEST) && !defined(UT99WII_RENDER_SMOKE) && !defined(UT99WII_INPUT_TEST)
 	DOUBLE OldTime = appSeconds();
 	DOUBLE SecondStartTime = OldTime;
 #elif defined(UT99WII_SMOKE_TEST)
@@ -679,6 +684,9 @@ static void MainLoop( UEngine* Engine )
 	UBOOL AnyBotMoved = 0;
 	// A standalone match starts only when the player is ready, and there is no input yet.
 	Engine->Client->Viewports(0)->Actor->bReadyToPlay = 1;
+#elif defined(UT99WII_INPUT_TEST)
+	Engine->Client->Viewports(0)->Actor->bReadyToPlay = 1;
+	WiiInputTestInit( Engine );
 #endif
 
 	// URender::DrawWorld swallows the exception, so a critical error must also end the loop.
@@ -686,7 +694,7 @@ static void MainLoop( UEngine* Engine )
 	{
 		WiiDrvPump();
 
-#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE)
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST)
 		FLOAT DeltaTime = 1.f / 60.f;
 #else
 		DOUBLE NewTime = appSeconds();
@@ -707,6 +715,9 @@ static void MainLoop( UEngine* Engine )
 			Engine->Client->Viewports(0)->Actor->ViewTarget = Bot->bDeleteMe ? NULL : Bot;
 		}
 		if( ++TickCount>=600 )
+			GIsRequestingExit = 1;
+#elif defined(UT99WII_INPUT_TEST)
+		if( WiiInputTestTick( Engine, TickCount++ ) )
 			GIsRequestingExit = 1;
 #else
 		OldTime = NewTime;
@@ -1013,7 +1024,7 @@ int main( int Argc, char** Argv )
 	FOutputDeviceAnsiError Error;
 	FFeedbackContextAnsi Warn;
 	appWiiMemLog( BootLog, TEXT("Boot") );
-#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE)
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST)
 	// Headless Dolphin has no screen, so send the engine log to its OSReport UART.
 	SYS_STDIO_Report( true );
 #endif
@@ -1021,9 +1032,11 @@ int main( int Argc, char** Argv )
 	if( !HasDataRoot )
 	{
 		printf( "Data root missing. Copy System/Core.u to sd:/apps/ut99wii/ or usb:/apps/ut99wii/.\nPress HOME to exit\n" );
-#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE)
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST)
 	#ifdef UT99WII_RENDER_SMOKE
 		printf( "UTW_RENDER FAIL: missing data root\n" );
+	#elif defined(UT99WII_INPUT_TEST)
+		printf( "UTW_INPUT FAIL: missing data root\n" );
 	#else
 		printf( "UTW_SMOKE FAIL: missing data root\n" );
 	#endif
@@ -1051,7 +1064,7 @@ int main( int Argc, char** Argv )
 		return 1;
 	}
 
-#ifdef UT99WII_SMOKE_TEST
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_INPUT_TEST)
 	const TCHAR* CommandLine = TEXT("DM-Deck16][?Game=Botpack.DeathMatchPlus?TimeLimit=0?FragLimit=0 INI=UnrealTournament.ini USERINI=User.ini");
 #else
 	// The engine reads a first token with no dash as the map URL.
@@ -1084,6 +1097,9 @@ int main( int Argc, char** Argv )
 #endif
 #ifdef UT99WII_RENDER_SMOKE
 		printf( "UTW_RENDER FAIL: engine startup or tick error\n" );
+#endif
+#ifdef UT99WII_INPUT_TEST
+		printf( "UTW_INPUT FAIL: engine startup or tick error\n" );
 #endif
 	}
 	WiiDrvShutdown( &WiiLogFile );

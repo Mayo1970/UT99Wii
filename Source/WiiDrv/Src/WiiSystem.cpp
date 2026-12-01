@@ -22,6 +22,7 @@ static volatile UBOOL GPowerLatched = 0;
 static volatile UBOOL GResetLatched = 0;
 static volatile UBOOL GHomeLatched = 0;
 static UBOOL GSDMounted = 0;
+static DWORD GPadMask = 0;
 static UBOOL GUSBMounted = 0;
 static UBOOL GUSBTried = 0;
 static char GDataRoot[1024] = "";
@@ -194,18 +195,29 @@ const char* WiiDrvDataRoot()
 void WiiDrvPump()
 {
 	WPAD_ScanPads();
-	PAD_ScanPads();
-	for( s32 Channel=0; Channel<4; ++Channel )
-		if( WPAD_ButtonsDown(Channel) & (WPAD_BUTTON_HOME|WPAD_CLASSIC_BUTTON_HOME) )
-			WiiDrvLatchHome();
+	GPadMask = PAD_ScanPads();
 	for( s32 Channel=0; Channel<4; ++Channel )
 	{
+		u32 Expansion;
+		if( WPAD_Probe(Channel,&Expansion)==WPAD_ERR_NONE && WPAD_Data(Channel)
+		&& (WPAD_ButtonsDown(Channel) & (WPAD_BUTTON_HOME|WPAD_CLASSIC_BUTTON_HOME)) )
+			WiiDrvLatchHome();
+	}
+	for( s32 Channel=0; Channel<4; ++Channel )
+	{
+		if( !(GPadMask & (1u<<Channel)) )
+			continue;
 		u32 Buttons = PAD_ButtonsHeld(Channel);
 		if( (Buttons & (PAD_BUTTON_START|PAD_TRIGGER_Z)) == (PAD_BUTTON_START|PAD_TRIGGER_Z) )
 			WiiDrvLatchHome();
 	}
 	if( GPowerLatched || GResetLatched || GHomeLatched )
 		GIsRequestingExit = 1;
+}
+
+DWORD WiiDrvGetPadMask()
+{
+	return GPadMask;
 }
 
 void WiiDrvUnmount()

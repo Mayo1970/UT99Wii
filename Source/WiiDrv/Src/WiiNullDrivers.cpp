@@ -1,5 +1,6 @@
 #include "WiiDrv.h"
 #include "WiiVideo.h"
+#include "WiiInput.h"
 
 IMPLEMENT_CLASS(UWiiViewport);
 IMPLEMENT_CLASS(UWiiClient);
@@ -263,6 +264,7 @@ void UWiiViewport::CloseWindow()
 void UWiiViewport::UpdateInput( UBOOL Reset )
 {
 	guard(UWiiViewport::UpdateInput);
+	WiiInputUpdate( Client ? Client->Engine : NULL, this, Reset );
 	unguard;
 }
 

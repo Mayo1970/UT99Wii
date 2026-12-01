@@ -1021,6 +1021,20 @@ void APawn::calcVelocity(FVector AccelDir, FLOAT deltaTime, FLOAT maxSpeed, FLOA
 	if ( bBuoyant )
 		Velocity = Velocity + Region.Zone->ZoneGravity * deltaTime * (1.0 - Buoyancy/Mass);
 
+#ifdef PLATFORM_WII
+	// Analog sticks: the size of the player acceleration also sets the top speed.
+	FLOAT AccelSize = Acceleration.Size();
+	FLOAT AnalogSpeed = maxSpeed;
+	if( IsA(APlayerPawn::StaticClass()) && !bIsWalking && (Physics==PHYS_Walking || Physics==PHYS_Swimming)
+	&&	AccelSize>0.f && AccelSize<AccelRate )
+		AnalogSpeed = maxSpeed * AccelSize / AccelRate;
+	if( AnalogSpeed<maxSpeed && Velocity.SizeSquared()>AnalogSpeed*AnalogSpeed )
+	{
+		FLOAT Speed = Velocity.Size();
+		Velocity *= ::Min(maxSpeed,::Max(AnalogSpeed,Speed*(1-deltaTime*2*effectiveFriction))) / Speed;
+	}
+	else
+#endif
 	if ( bWalkingPlayer && (Velocity.SizeSquared() > 0.09 * maxSpeed * maxSpeed) )
 	{
 		FLOAT speed = Velocity.Size();

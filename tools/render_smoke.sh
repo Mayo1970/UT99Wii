@@ -42,7 +42,7 @@ cp "$ROOT/packaging/wii/System/UnrealTournament.ini" "$ROOT/$OUT/ini/UnrealTourn
 	|| fail "cannot copy Wii UnrealTournament.ini"
 cp "$ROOT/packaging/wii/System/User.ini" "$ROOT/$OUT/ini/User.ini" \
 	|| fail "cannot copy Wii User.ini"
-# The packaged bindings are empty until UTW-17; the fire shots need one.
+# The capture map needs a mouse fire binding for its screenshots.
 sed -i 's/^\[Engine.Input\]/&\nLeftMouse=Button bFire | Fire/' "$ROOT/$OUT/ini/User.ini"
 grep -q '^LeftMouse=' "$ROOT/$OUT/ini/User.ini" || fail "cannot bind fire"
 cat >> "$ROOT/$OUT/ini/UnrealTournament.ini" <<'RENDER_INI'

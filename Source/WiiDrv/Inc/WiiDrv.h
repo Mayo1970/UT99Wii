@@ -15,6 +15,7 @@ class FOutputDeviceFile;
 WIIDRV_API UBOOL WiiDrvInit( INT Argc, char** Argv );
 WIIDRV_API const char* WiiDrvDataRoot();
 WIIDRV_API void WiiDrvPump();
+WIIDRV_API DWORD WiiDrvGetPadMask();
 WIIDRV_API void WiiDrvUnmount();
 WIIDRV_API void WiiDrvShutdown( FOutputDeviceFile* LogFile );
 WIIDRV_API void WiiDrvLatchPower();
@@ -23,6 +24,11 @@ WIIDRV_API void WiiDrvLatchHome();
 
 #ifdef UT99WII_DRV_TEST
 WIIDRV_API void WiiDrvClearLatchesForTest();
+#endif
+
+#ifdef UT99WII_INPUT_TEST
+struct FWiiRawPads;
+WIIDRV_API void WiiInputSetTestOverride( FWiiRawPads* Raw );
 #endif
 
 class UWiiClient;

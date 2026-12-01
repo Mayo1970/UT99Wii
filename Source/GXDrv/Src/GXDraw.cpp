@@ -51,7 +51,7 @@ namespace
 		UBOOL SceneVisible;
 		INT X, Y, XB, YB;
 		FLOAT FX, FY, ProjZ;
-		FLOAT RProjZ, Aspect, RFX2, RFY2, FX2, FY2;
+		FLOAT RProjZ, Aspect, RFX2, RFY2, FX2, FY2, ScaleX, ScaleY;
 		FPlane ColorMod;
 	} GState;
 
@@ -95,17 +95,16 @@ namespace
 		GX_SetColorUpdate( Enabled ? GX_TRUE : GX_FALSE );
 	}
 
-	void SetMasked( UBOOL Masked )
+	void SetMasked( BYTE MinAlpha )
 	{
-		DWORD Key = Masked ? 1 : 0;
-		if( GState.Masked==Key )
+		if( GState.Masked==MinAlpha )
 			return;
-		GState.Masked = Key;
-		GX_SetAlphaCompare( Masked ? GX_GEQUAL : GX_ALWAYS, Masked ? 128 : 0, GX_AOP_AND, GX_ALWAYS, 0 );
-		GX_SetZCompLoc( Masked ? GX_FALSE : GX_TRUE );
+		GState.Masked = MinAlpha;
+		GX_SetAlphaCompare( MinAlpha ? GX_GEQUAL : GX_ALWAYS, MinAlpha, GX_AOP_AND, GX_ALWAYS, 0 );
+		GX_SetZCompLoc( MinAlpha ? GX_FALSE : GX_TRUE );
 	}
 
-	void SetBlend( DWORD PolyFlags )
+	void SetBlend( DWORD PolyFlags, BYTE MaskAlpha=128, UBOOL ZTest=1 )
 	{
 		// Adjust PolyFlags according to Unreal's precedence rules.
 		if( !(PolyFlags & (PF_Translucent|PF_Modulated)) )
@@ -129,8 +128,8 @@ namespace
 				GX_SetBlendMode( GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR );
 		}
 		SetColorUpdate( !(PolyFlags & PF_Invisible) );
-		SetZMode( 1, (PolyFlags & PF_Occlude)!=0 );
-		SetMasked( (PolyFlags & PF_Masked)!=0 );
+		SetZMode( ZTest, (PolyFlags & PF_Occlude)!=0 );
+		SetMasked( PolyFlags & PF_Masked ? MaskAlpha : 0 );
 	}
 
 	// Colour = D + lerp(A,B,C), times 2 when Double. Alpha = AlphaIn.
@@ -276,6 +275,8 @@ namespace
 		WiiVideoGetSafeAreaRect( &SafeX, &SafeY, &SafeWidth, &SafeHeight );
 		FLOAT ScaleX = (FLOAT)SafeWidth/WiiVideoGetLogicalWidth();
 		FLOAT ScaleY = (FLOAT)SafeHeight/WiiVideoGetLogicalHeight();
+		GState.ScaleX = ScaleX;
+		GState.ScaleY = ScaleY;
 		FLOAT Left = SafeX+Frame->XB*ScaleX, Top = SafeY+Frame->YB*ScaleY;
 		FLOAT ViewWidth = Frame->X*ScaleX, ViewHeight = Frame->Y*ScaleY;
 		INT ClipLeft = Max( appRound(Left), SafeX );
@@ -604,9 +605,23 @@ void UGXRenderDevice::DrawTile( FSceneNode* Frame, FTextureInfo& Info, FLOAT X, 
 		return;
 
 	UBOOL Modulated = (PolyFlags & PF_Modulated)!=0;
+	// Point sampling drops glyph strokes when the EFB has fewer pixels than the viewport (16:9, safe area).
+	BYTE MaskAlpha = 128;
+	if( (PolyFlags & PF_NoSmooth)
+	&&	(Abs(XL)*GState.ScaleX*Info.UScale<0.99f*Abs(UL) || Abs(YL)*GState.ScaleY*Info.VScale<0.99f*Abs(VL)) )
+	{
+		PolyFlags &= ~PF_NoSmooth;
+		// Masked texels are premultiplied: index 0 is transparent black.
+		if( (PolyFlags & (PF_Masked|PF_Translucent|PF_Modulated))==PF_Masked )
+		{
+			PolyFlags |= PF_Highlighted;
+			MaskAlpha = 1;
+		}
+	}
 	TextureCache.BeginDraw();
 	TextureCache.Bind( GXMAP_Base, Info, PolyFlags & (PF_Masked|PF_NoSmooth) );
-	SetBlend( PolyFlags );
+	// Screen tiles share the near plane, where interpolated Z is not exact enough to order them.
+	SetBlend( PolyFlags, MaskAlpha, Z>GXTileMinZ );
 	SetProgram( Modulated ? GXPROG_Texture : GXPROG_TextureLight );
 
 	FLOAT UMult = 1.f/(Info.UScale*Info.USize), VMult = 1.f/(Info.VScale*Info.VSize);

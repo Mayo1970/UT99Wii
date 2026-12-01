@@ -15,7 +15,7 @@
 #include "FOutputDeviceAnsiError.h"
 #include "FFeedbackContextAnsi.h"
 #include "Engine.h"
-#ifdef UT99WII_SMOKE_TEST
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE)
 #include "GXDrv.h"
 #endif
 #if defined(UT99WII_ENDIAN_DUMP) || defined(UT99WII_MEM_TEST)
@@ -659,6 +659,10 @@ static void RunWiiSmokeChecks( UGameEngine* Engine, INT TickCount, UClass* BotCl
 }
 #endif
 
+#ifdef UT99WII_RENDER_SMOKE
+UBOOL WiiRenderSmokeTick( UEngine* Engine );
+#endif
+
 static void MainLoop( UEngine* Engine )
 {
 	guard(MainLoop);
@@ -666,10 +670,10 @@ static void MainLoop( UEngine* Engine )
 
 	GIsRunning = 1;
 	INT TickCount = 0;
-#ifndef UT99WII_SMOKE_TEST
+#if !defined(UT99WII_SMOKE_TEST) && !defined(UT99WII_RENDER_SMOKE)
 	DOUBLE OldTime = appSeconds();
 	DOUBLE SecondStartTime = OldTime;
-#else
+#elif defined(UT99WII_SMOKE_TEST)
 	UClass* BotClass = UObject::StaticLoadClass( APawn::StaticClass(), NULL, TEXT("Botpack.Bot"), NULL, LOAD_NoWarn, NULL );
 	TArray<FWiiSmokeBot> BotSamples;
 	UBOOL AnyBotMoved = 0;
@@ -682,7 +686,7 @@ static void MainLoop( UEngine* Engine )
 	{
 		WiiDrvPump();
 
-#ifdef UT99WII_SMOKE_TEST
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE)
 		FLOAT DeltaTime = 1.f / 60.f;
 #else
 		DOUBLE NewTime = appSeconds();
@@ -690,7 +694,11 @@ static void MainLoop( UEngine* Engine )
 #endif
 		Engine->Tick( DeltaTime );
 
-#ifdef UT99WII_SMOKE_TEST
+#ifdef UT99WII_RENDER_SMOKE
+		if( WiiRenderSmokeTick( Engine ) )
+			GIsRequestingExit = 1;
+		++TickCount;
+#elif defined(UT99WII_SMOKE_TEST)
 		WiiSmokeObserveBots( CastChecked<UGameEngine>(Engine)->GLevel, BotClass, BotSamples, AnyBotMoved );
 		// The GX texture cache needs a moving view; the spectator camera stands still.
 		if( Cast<UGXRenderDevice>(Engine->Client->Viewports(0)->RenDev) && BotSamples.Num() )
@@ -1005,7 +1013,7 @@ int main( int Argc, char** Argv )
 	FOutputDeviceAnsiError Error;
 	FFeedbackContextAnsi Warn;
 	appWiiMemLog( BootLog, TEXT("Boot") );
-#ifdef UT99WII_SMOKE_TEST
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE)
 	// Headless Dolphin has no screen, so send the engine log to its OSReport UART.
 	SYS_STDIO_Report( true );
 #endif
@@ -1013,8 +1021,12 @@ int main( int Argc, char** Argv )
 	if( !HasDataRoot )
 	{
 		printf( "Data root missing. Copy System/Core.u to sd:/apps/ut99wii/ or usb:/apps/ut99wii/.\nPress HOME to exit\n" );
-#ifdef UT99WII_SMOKE_TEST
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE)
+	#ifdef UT99WII_RENDER_SMOKE
+		printf( "UTW_RENDER FAIL: missing data root\n" );
+	#else
 		printf( "UTW_SMOKE FAIL: missing data root\n" );
+	#endif
 		WiiDrvShutdown( &WiiLogFile );
 		return 1;
 #else
@@ -1069,6 +1081,9 @@ int main( int Argc, char** Argv )
 		printf( "GErrorHist: %s\n", GErrorHist );
 #ifdef UT99WII_SMOKE_TEST
 		printf( "UTW_SMOKE FAIL: engine startup or tick error\n" );
+#endif
+#ifdef UT99WII_RENDER_SMOKE
+		printf( "UTW_RENDER FAIL: engine startup or tick error\n" );
 #endif
 	}
 	WiiDrvShutdown( &WiiLogFile );

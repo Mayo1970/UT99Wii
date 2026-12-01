@@ -472,6 +472,30 @@ void UBoolProperty::Link( FArchive& Ar, UProperty* Prev )
 		BitMask = FIRST_BITFIELD;
 	}
 	ElementSize = sizeof(BITFIELD);
+#if defined(PLATFORM_WII) && defined(PLATFORM_BIG_ENDIAN)
+	// Parameters, locals and results hold a whole UBOOL, not C++ bitfields.
+	if( !GetOuterUField()->MergeBools() )
+		BitMask = 1;
+	// The first 32 bools of Engine.Texture are the PF_ bits of UTexture::PolyFlags.
+	UField* Outer = GetOuterUField();
+	if( Outer->GetFName()==TEXT("Texture") && Outer->IsA(UClass::StaticClass()) )
+	{
+		if( GetFName()==TEXT("bInvisible") )
+			BitMask = 1;
+		else if( PrevBool )
+		{
+			UBoolProperty* First = NULL;
+			for( UField* F=((UStruct*)Outer)->Children; F && F!=this; F=F->Next )
+				if( F->GetFName()==TEXT("bInvisible") )
+					First = Cast<UBoolProperty>( F );
+			if( First && Prev->Offset==First->Offset )
+			{
+				Offset  = PrevBool->BitMask==0x80000000 ? Align(GetOuterUField()->GetPropertiesSize(),sizeof(BITFIELD)) : Prev->Offset;
+				BitMask = PrevBool->BitMask==0x80000000 ? FIRST_BITFIELD : PrevBool->BitMask<<1;
+			}
+		}
+	}
+#endif
 	unguardobj;
 }
 void UBoolProperty::Serialize( FArchive& Ar )

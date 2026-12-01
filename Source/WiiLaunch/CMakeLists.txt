@@ -22,6 +22,11 @@ if(UT99WII_SMOKE_TEST)
   target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_SMOKE_TEST)
 endif()
 
+if(UT99WII_RENDER_SMOKE)
+  target_sources(${PROJECT_NAME} PRIVATE Src/WiiRenderSmoke.cpp)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_RENDER_SMOKE)
+endif()
+
 if(UT99WII_VIDEO_TEST)
   target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_VIDEO_TEST)
 endif()

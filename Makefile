@@ -13,8 +13,8 @@ wii:
 
 dist: wii
 	cmake -E make_directory dist/apps/ut99wii/System
+	cmake -E rm -f dist/apps/ut99wii/System/UnrealTournament.ini dist/apps/ut99wii/System/User.ini
 	cmake -E copy "$(WII_BUILD_DIR)/boot.dol" packaging/wii/meta.xml packaging/wii/icon.png dist/apps/ut99wii/
-	cmake -E copy packaging/wii/System/UnrealTournament.ini packaging/wii/System/User.ini dist/apps/ut99wii/System/
 
 clean:
 	cmake -E rm -rf "$(WII_BUILD_DIR)" dist

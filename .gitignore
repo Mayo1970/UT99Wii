@@ -42,6 +42,7 @@
 /build_*/
 /dist/
 /dist-debug/
+/dist-prof/
 /sd/
 CMakeCache.txt
 CMakeFiles/

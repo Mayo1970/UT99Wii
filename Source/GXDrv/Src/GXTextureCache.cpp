@@ -1,4 +1,7 @@
 #include "GXTextureCache.h"
+#ifdef WII_PROFILE
+#include "FWiiProfile.h"
+#endif
 
 #include "FMallocWii.h"
 #include <gccore.h>
@@ -280,7 +283,13 @@ void FGXTextureCache::SyncForWrite( FEntry* Entry )
 {
 	if( Entry && Entry->LastUseSerial>CompletedSerial )
 	{
+#ifdef WII_PROFILE
+		WII_PROFILE_TIMER_START(ProfileGPUWaitStart);
+#endif
 		GX_DrawDone();
+#ifdef WII_PROFILE
+		WII_PROFILE_GPU_WAIT_END(ProfileGPUWaitStart);
+#endif
 		++Stats.GPUSyncs;
 		CompletedSerial = CurrentSerial;
 		++CurrentSerial;
@@ -416,7 +425,13 @@ void FGXTextureCache::Flush()
 	guard(FGXTextureCache::Flush);
 	if( Initialized )
 	{
+#ifdef WII_PROFILE
+		WII_PROFILE_TIMER_START(ProfileGPUWaitStart);
+#endif
 		GX_DrawDone();
+#ifdef WII_PROFILE
+		WII_PROFILE_GPU_WAIT_END(ProfileGPUWaitStart);
+#endif
 		++Stats.GPUSyncs;
 		CompletedSerial = CurrentSerial;
 		++CurrentSerial;
@@ -467,6 +482,9 @@ void FGXTextureCache::EndFrame()
 
 UBOOL FGXTextureCache::UploadTexture( FEntry* Entry, FTextureInfo& Info, EGXTextureFormat Format, UBOOL FogMap )
 {
+#ifdef WII_PROFILE
+	WII_PROFILE_TEX_UPLOAD_SCOPE;
+#endif
 	BYTE* Sources[MAX_MIPS];
 	UBOOL LoadedHere[MAX_MIPS];
 	appMemzero( Sources, sizeof(Sources) );
@@ -583,6 +601,9 @@ UBOOL FGXTextureCache::UploadTexture( FEntry* Entry, FTextureInfo& Info, EGXText
 	}
 	DCFlushRange( Entry->Data, Entry->DataBytes );
 	GX_InvalidateTexAll();
+#ifdef WII_PROFILE
+	WiiProfileTexUploadScope.Commit( (uint32_t)Entry->DataBytes );
+#endif
 	Entry->Width = Width;
 	Entry->Height = Height;
 	Entry->SourceMips = Info.NumMips;
@@ -602,6 +623,9 @@ UBOOL FGXTextureCache::UploadTexture( FEntry* Entry, FTextureInfo& Info, EGXText
 
 FGXTextureCache::FEntry* FGXTextureCache::GetTLUT( FTextureInfo& Info, UBOOL Masked, UBOOL CheckPalette )
 {
+#ifdef WII_PROFILE
+	WII_PROFILE_TEX_UPLOAD_SCOPE;
+#endif
 	if( !Info.Palette )
 		return NULL;
 	INT PaletteCount = 256;
@@ -641,6 +665,9 @@ FGXTextureCache::FEntry* FGXTextureCache::GetTLUT( FTextureInfo& Info, UBOOL Mas
 		SyncForWrite( Entry );
 		GXTextureConvertPaletteToTLUT( (const BYTE*)Info.Palette, PaletteCount, Masked, (uint16_t*)Entry->Data );
 		DCFlushRange( Entry->Data, Entry->DataBytes );
+#ifdef WII_PROFILE
+		WiiProfileTexUploadScope.Commit( (uint32_t)Entry->DataBytes );
+#endif
 		Entry->PaletteHash = PaletteHash;
 		Entry->TlutFormat = Masked ? GX_TL_RGB5A3 : GX_TL_RGB565;
 		Entry->Generation = GXTextureGeneration( NextGeneration );

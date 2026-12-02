@@ -1,0 +1,358 @@
+#include "Core.h"
+#include "Engine.h"
+#include "FWiiProfile.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#ifndef UT99WII_PROFILE_WINDOW
+#define UT99WII_PROFILE_WINDOW 60
+#endif
+
+namespace
+{
+	struct FWiiProfileFrame
+	{
+		FLOAT FrameMs;
+		FLOAT TickMs;
+		FLOAT ScriptMs;
+		FLOAT RenderMs;
+		FLOAT GXMs;
+		FLOAT GPUMs;
+		FLOAT VSyncMs;
+		FLOAT OtherMs;
+		FLOAT TexMs;
+		DWORD TexUploads;
+		DWORD TexBytes;
+		DWORD DrawCalls;
+		DWORD Presents;
+		DWORD MissedVSyncs;
+	};
+
+	struct FWiiProfileWindow
+	{
+		INT Count;
+		DOUBLE Sum[9];
+		DOUBLE TexUploads;
+		DOUBLE TexBytes;
+		DOUBLE DrawCalls;
+		DWORD Presents;
+		DWORD MissedVSyncs;
+		FWiiProfileFrame Worst;
+		DWORD WorstAt;
+	};
+
+	static FWiiProfileWindow GProfileWindow;
+	static ULevel* GProfileLastLevel = NULL;
+	static UBOOL GProfileSummaryPrinted = 0;
+	static DWORD GProfileMeasuredFrames = 0;
+	static DOUBLE GProfileTotalFrameMs = 0.0;
+	static FLOAT GProfileWorstFrameMs = 0.f;
+	static DWORD GProfileTotalMissedVSyncs = 0;
+	static DWORD GProfileOver16Frames = 0;
+	static DWORD GProfileZeroMissedWindows = 0;
+	static DWORD GProfileWindows = 0;
+
+	static FLOAT ProfileMs( DWORD Cycles )
+	{
+		return (FLOAT)((DOUBLE)Cycles * GSecondsPerCycle * 1000.0);
+	}
+
+	static const TCHAR* ProfileMapName( ULevel* Level )
+	{
+		return Level && Level->GetOuter() ? Level->GetOuter()->GetName() : TEXT("None");
+	}
+
+	static void ClearProfileWindow()
+	{
+		appMemzero( &GProfileWindow, sizeof(GProfileWindow) );
+	}
+
+	static void PrintProfileWindow()
+	{
+		INT N = GProfileWindow.Count;
+		DOUBLE D = N ? (DOUBLE)N : 1.0;
+		DOUBLE AvgFrame = GProfileWindow.Sum[0] / D;
+		DOUBLE FPS = AvgFrame>0.0 ? 1000.0 / AvgFrame : 0.0;
+		const TCHAR* MapName = ProfileMapName(GProfileLastLevel);
+		debugf( TEXT("PROF n=%d fps=%.1f frame=%.1f/%.1f tick=%.1f script=%.1f render=%.1f gx=%.1f gpu=%.1f vsync=%.1f other=%.1f tex=%.1f/%.0fK/%.1f draws=%.0f presents=%u missed=%u map=%s"),
+			N, FPS, AvgFrame, N ? GProfileWindow.Worst.FrameMs : 0.f,
+			GProfileWindow.Sum[1]/D, GProfileWindow.Sum[2]/D, GProfileWindow.Sum[3]/D,
+			GProfileWindow.Sum[4]/D, GProfileWindow.Sum[5]/D, GProfileWindow.Sum[6]/D,
+			GProfileWindow.Sum[7]/D, GProfileWindow.TexUploads/D, GProfileWindow.TexBytes/D/1024.0,
+			GProfileWindow.Sum[8]/D, GProfileWindow.DrawCalls/D, GProfileWindow.Presents,
+			GProfileWindow.MissedVSyncs, MapName );
+		if( N )
+		{
+			FWiiProfileFrame& W = GProfileWindow.Worst;
+			debugf( TEXT("PROFWORST frame=%.1f at=%u tick=%.1f script=%.1f render=%.1f gx=%.1f gpu=%.1f vsync=%.1f other=%.1f tex=%u/%.0fK/%.1f draws=%u presents=%u missed=%u map=%s"),
+				W.FrameMs, GProfileWindow.WorstAt, W.TickMs, W.ScriptMs, W.RenderMs, W.GXMs,
+				W.GPUMs, W.VSyncMs, W.OtherMs, W.TexUploads, W.TexBytes/1024.0, W.TexMs,
+				W.DrawCalls, W.Presents, W.MissedVSyncs, MapName );
+		}
+	}
+
+	static void FinishProfileWindow()
+	{
+		if( !GProfileWindow.Count )
+			return;
+		PrintProfileWindow();
+		++GProfileWindows;
+		if( !GProfileWindow.MissedVSyncs )
+			++GProfileZeroMissedWindows;
+		ClearProfileWindow();
+	}
+
+	static void AddProfileFrame( const FWiiProfileFrame& Frame, DWORD FrameNumber )
+	{
+		FWiiProfileWindow& W = GProfileWindow;
+		W.Sum[0] += Frame.FrameMs;
+		W.Sum[1] += Frame.TickMs;
+		W.Sum[2] += Frame.ScriptMs;
+		W.Sum[3] += Frame.RenderMs;
+		W.Sum[4] += Frame.GXMs;
+		W.Sum[5] += Frame.GPUMs;
+		W.Sum[6] += Frame.VSyncMs;
+		W.Sum[7] += Frame.OtherMs;
+		W.Sum[8] += Frame.TexMs;
+		W.TexUploads += Frame.TexUploads;
+		W.TexBytes += Frame.TexBytes;
+		W.DrawCalls += Frame.DrawCalls;
+		W.Presents += Frame.Presents;
+		W.MissedVSyncs += Frame.MissedVSyncs;
+		if( !W.Count || Frame.FrameMs>W.Worst.FrameMs )
+		{
+			W.Worst = Frame;
+			W.WorstAt = FrameNumber;
+		}
+		++W.Count;
+	}
+}
+
+void WiiProfileStartup()
+{
+	INT EmptyCycles = 0;
+	DWORD Start = appCycles();
+	for( INT i=0; i<1000; ++i )
+	{
+		clock( EmptyCycles );
+		unclock( EmptyCycles );
+	}
+	DWORD Cost = appCycles() - Start;
+	debugf( TEXT("PROFOVERHEAD pairs=1000 cycles=%u per=%.2f"), Cost, Cost/1000.f );
+	WiiProfileResetFrame();
+	GProfileLastLevel = NULL;
+	GProfileSummaryPrinted = 0;
+	GProfileMeasuredFrames = 0;
+	GProfileTotalFrameMs = 0.0;
+	GProfileWorstFrameMs = 0.f;
+	GProfileTotalMissedVSyncs = 0;
+	GProfileOver16Frames = 0;
+	GProfileZeroMissedWindows = 0;
+	GProfileWindows = 0;
+	ClearProfileWindow();
+}
+
+void WiiProfileBeginFrames( UEngine* Engine )
+{
+	UGameEngine* Game = Cast<UGameEngine>( Engine );
+	GProfileLastLevel = Game ? Game->GLevel : NULL;
+	WiiProfileResetFrame();
+}
+
+void WiiProfileFrame( UEngine* Engine, DWORD FrameCycles, DWORD FrameNumber )
+{
+	UGameEngine* Game = Cast<UGameEngine>( Engine );
+	ULevel* Level = Game ? Game->GLevel : NULL;
+	FWiiProfileCounters C = G_WiiProfile;
+	UBOOL LevelChanged = Level != GProfileLastLevel;
+	if( LevelChanged || (DOUBLE)FrameCycles*GSecondsPerCycle>1.0 )
+	{
+		FinishProfileWindow();
+		GProfileLastLevel = Level;
+		debugf( TEXT("PROFLOAD ms=%.1f map=%s"), ProfileMs(FrameCycles), ProfileMapName(Level) );
+		WiiProfileResetFrame();
+		return;
+	}
+	GProfileLastLevel = Level;
+
+	DWORD TickCycles = Game ? (DWORD)Max(Game->TickCycles,0) : 0;
+	DWORD ClientCycles = Game ? (DWORD)Max(Game->ClientCycles,0) : 0;
+	DWORD RenderCycles = ClientCycles;
+	DWORD RenderCost = C.GXSubmitCycles + C.GPUWaitCycles + C.VSyncWaitCycles + C.TexUploadCycles;
+	RenderCycles = RenderCycles>RenderCost ? RenderCycles-RenderCost : 0;
+	FWiiProfileFrame Frame;
+	Frame.FrameMs = ProfileMs( FrameCycles );
+	Frame.TickMs = ProfileMs( Game ? (DWORD)Max(Game->GameCycles,0) : 0 );
+	Frame.ScriptMs = ProfileMs( C.ScriptCycles );
+	Frame.RenderMs = ProfileMs( RenderCycles );
+	Frame.GXMs = ProfileMs( C.GXSubmitCycles );
+	Frame.GPUMs = ProfileMs( C.GPUWaitCycles );
+	Frame.VSyncMs = ProfileMs( C.VSyncWaitCycles );
+	Frame.OtherMs = ProfileMs( FrameCycles>TickCycles ? FrameCycles-TickCycles : 0 );
+	Frame.TexMs = ProfileMs( C.TexUploadCycles );
+	Frame.TexUploads = C.TexUploads;
+	Frame.TexBytes = C.TexUploadBytes;
+	Frame.DrawCalls = C.DrawCalls;
+	Frame.Presents = C.Presents;
+	Frame.MissedVSyncs = C.MissedVSyncs;
+	AddProfileFrame( Frame, FrameNumber );
+	GProfileTotalMissedVSyncs += C.MissedVSyncs;
+	++GProfileMeasuredFrames;
+	GProfileTotalFrameMs += Frame.FrameMs;
+	if( Frame.FrameMs>GProfileWorstFrameMs )
+		GProfileWorstFrameMs = Frame.FrameMs;
+	if( Frame.FrameMs>16.7f )
+		++GProfileOver16Frames;
+	if( GProfileWindow.Count>=UT99WII_PROFILE_WINDOW )
+		FinishProfileWindow();
+	WiiProfileResetFrame();
+}
+
+void WiiProfilePrintCurrentWindow()
+{
+	PrintProfileWindow();
+}
+
+DWORD WiiProfileGetMeasuredFrames()
+{
+	return GProfileMeasuredFrames;
+}
+
+void WiiProfilePrintSummary()
+{
+	if( GProfileSummaryPrinted )
+		return;
+	FinishProfileWindow();
+	DOUBLE OverPercent = GProfileMeasuredFrames ? 100.0*GProfileOver16Frames/GProfileMeasuredFrames : 0.0;
+	DOUBLE ZeroPercent = GProfileWindows ? 100.0*GProfileZeroMissedWindows/GProfileWindows : 0.0;
+	DOUBLE Average = GProfileMeasuredFrames ? GProfileTotalFrameMs/GProfileMeasuredFrames : 0.0;
+	debugf( TEXT("PROFSUM frames=%u avg=%.1f worst=%.1f missed=%u over16=%.1f%% zero_missed_windows=%u/%u/%.1f%%"),
+		GProfileMeasuredFrames, Average, GProfileWorstFrameMs, GProfileTotalMissedVSyncs,
+		OverPercent, GProfileZeroMissedWindows, GProfileWindows, ZeroPercent );
+	GProfileSummaryPrinted = 1;
+}
+
+#ifdef UT99WII_PROFILE_RUN
+
+#ifndef UT99WII_PROFILE_MAP
+#define UT99WII_PROFILE_MAP "DM-Deck16]["
+#endif
+
+namespace
+{
+	static DOUBLE GProfileRunWaitStart = 0.0;
+	static DOUBLE GProfileRunStart = 0.0;
+	static DOUBLE GProfileLastBotChange = 0.0;
+	static UBOOL GProfileRunLoaded = 0;
+	static UBOOL GProfileRunComplete = 0;
+	static const TCHAR* GProfileRunFailure = NULL;
+	static UClass* GProfileBotClass = NULL;
+	static INT GProfileLastBotIndex = INDEX_NONE;
+	static TCHAR GProfileExpectedMap[128];
+
+	static UBOOL ProfileRunMapLoaded( UGameEngine* Game )
+	{
+		if( !Game || !Game->GLevel || !Game->GLevel->GetOuter() )
+			return 0;
+		return appStricmp( Game->GLevel->GetOuter()->GetName(), GProfileExpectedMap )==0;
+	}
+
+	static void ProfileRunChooseBot( UGameEngine* Game, DOUBLE Now )
+	{
+		if( !Game || !Game->GLevel || !Game->GLevel->Actors.Num() || !GProfileBotClass
+		|| !Game->Client || !Game->Client->Viewports.Num() )
+			return;
+		if( !Game->Client->Viewports(0)->Actor )
+			return;
+		INT Count = Game->GLevel->Actors.Num();
+		for( INT Offset=1; Offset<=Count; ++Offset )
+		{
+			INT Index = (GProfileLastBotIndex + Offset) % Count;
+			APawn* Pawn = Cast<APawn>( Game->GLevel->Actors(Index) );
+			if( Pawn && !Pawn->bDeleteMe && Pawn->Health>0 && Pawn->IsA(GProfileBotClass) )
+			{
+				Game->Client->Viewports(0)->Actor->ViewTarget = Pawn;
+				GProfileLastBotIndex = Index;
+				break;
+			}
+		}
+		GProfileLastBotChange = Now;
+	}
+}
+
+const TCHAR* WiiProfileRunStartupCommandLine()
+{
+	static TCHAR CommandLine[512];
+	appSprintf( CommandLine, TEXT("%s?Game=Botpack.DeathMatchPlus?TimeLimit=0?FragLimit=0 INI=UnrealTournament.ini USERINI=User.ini"),
+		appFromAnsi(UT99WII_PROFILE_MAP) );
+	return CommandLine;
+}
+
+void WiiProfileRunInit( UEngine* Engine )
+{
+	GProfileRunWaitStart = appSeconds();
+	GProfileRunStart = 0.0;
+	GProfileLastBotChange = 0.0;
+	GProfileRunLoaded = 0;
+	GProfileRunComplete = 0;
+	GProfileRunFailure = NULL;
+	GProfileLastBotIndex = INDEX_NONE;
+	appStrncpy( GProfileExpectedMap, appFromAnsi(UT99WII_PROFILE_MAP), ARRAY_COUNT(GProfileExpectedMap) );
+	GProfileBotClass = UObject::StaticLoadClass( APawn::StaticClass(), NULL, TEXT("Botpack.Bot"), NULL, LOAD_NoWarn, NULL );
+	if( Engine && Engine->Client && Engine->Client->Viewports.Num() && Engine->Client->Viewports(0)->Actor )
+		Engine->Client->Viewports(0)->Actor->bReadyToPlay = 1;
+}
+
+UBOOL WiiProfileRunTick( UEngine* Engine )
+{
+	DOUBLE Now = appSeconds();
+	UGameEngine* Game = Cast<UGameEngine>( Engine );
+	if( !GProfileRunLoaded )
+	{
+		if( ProfileRunMapLoaded(Game) )
+		{
+			GProfileRunLoaded = 1;
+			GProfileRunStart = Now;
+			GProfileLastBotChange = Now-5.0;
+			if( Game->Client && Game->Client->Viewports.Num() && Game->Client->Viewports(0)->Actor )
+				Game->Client->Viewports(0)->Actor->bReadyToPlay = 1;
+		}
+		else if( Now-GProfileRunWaitStart>120.0 )
+		{
+			GProfileRunFailure = TEXT("map_not_loaded");
+			return 1;
+		}
+		else
+			return 0;
+	}
+	if( GIsCriticalError )
+	{
+		GProfileRunFailure = TEXT("engine_error");
+		return 1;
+	}
+	if( Now-GProfileRunStart >= UT99WII_PROFILE_SECONDS )
+	{
+		GProfileRunComplete = 1;
+		return 1;
+	}
+	if( Now-GProfileLastBotChange >= 5.0 )
+		ProfileRunChooseBot( Game, Now );
+	return 0;
+}
+
+void WiiProfileRunFinish()
+{
+	if( !GProfileRunFailure && !GProfileRunLoaded )
+		GProfileRunFailure = TEXT("map_not_loaded");
+	if( !GProfileRunFailure && !GProfileRunComplete )
+		GProfileRunFailure = TEXT("benchmark_interrupted");
+	if( !GProfileRunFailure && !WiiProfileGetMeasuredFrames() )
+		GProfileRunFailure = TEXT("no_frame_measured");
+	if( GProfileRunFailure )
+		printf( "UTW_PROF FAIL: %s\n", appToAnsi(GProfileRunFailure) );
+	else
+		printf( "UTW_PROF PASS\n" );
+}
+
+#endif

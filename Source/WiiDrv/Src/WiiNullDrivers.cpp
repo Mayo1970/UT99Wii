@@ -1,4 +1,8 @@
 #include "WiiDrv.h"
+#ifdef WII_PROFILE
+#include "FWiiProfile.h"
+extern void WiiProfilePrintCurrentWindow();
+#endif
 #include "WiiVideo.h"
 #include "WiiInput.h"
 
@@ -74,6 +78,13 @@ void UWiiClient::Tick()
 UBOOL UWiiClient::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 {
 	guard(UWiiClient::Exec);
+#ifdef WII_PROFILE
+	if( ParseCommand(&Cmd,TEXT("PROF")) )
+	{
+		WiiProfilePrintCurrentWindow();
+		return 1;
+	}
+#endif
 	if( ParseCommand(&Cmd,TEXT("VSYNC")) )
 	{
 		UseVSync = (UseVSync & FIRST_BITFIELD) ? 0 : FIRST_BITFIELD;

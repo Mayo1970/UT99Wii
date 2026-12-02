@@ -1,0 +1,66 @@
+#ifndef _INC_FWiiProfile
+#define _INC_FWiiProfile
+
+#include <stdint.h>
+
+#ifdef WII_PROFILE
+
+extern uint32_t appCycles();
+
+struct FWiiProfileCounters
+{
+	uint32_t ScriptCycles;
+	uint32_t GXSubmitCycles;
+	uint32_t GPUWaitCycles;
+	uint32_t VSyncWaitCycles;
+	uint32_t TexUploadCycles;
+	uint32_t TexUploads;
+	uint32_t TexUploadBytes;
+	uint32_t DrawCalls;
+	uint32_t Presents;
+	uint32_t MissedVSyncs;
+};
+
+extern FWiiProfileCounters G_WiiProfile;
+
+void WiiProfileScriptBegin();
+void WiiProfileScriptEnd();
+void WiiProfileResetFrame();
+
+class FWiiProfileDrawScope
+{
+public:
+	FWiiProfileDrawScope();
+	~FWiiProfileDrawScope();
+private:
+	FWiiProfileDrawScope( const FWiiProfileDrawScope& );
+	FWiiProfileDrawScope& operator=( const FWiiProfileDrawScope& );
+};
+
+class FWiiProfileTexUploadScope
+{
+public:
+	FWiiProfileTexUploadScope();
+	void Commit( uint32_t Bytes );
+private:
+	uint32_t StartCycles;
+	uint32_t StartGPUWaitCycles;
+};
+
+#define WII_PROFILE_DRAW_SCOPE FWiiProfileDrawScope WiiProfileDrawScope
+#define WII_PROFILE_TIMER_START(Name) uint32_t Name = appCycles()
+#define WII_PROFILE_GPU_WAIT_END(Name) do { G_WiiProfile.GPUWaitCycles += appCycles() - (Name); } while(0)
+#define WII_PROFILE_VSYNC_WAIT_END(Name) do { G_WiiProfile.VSyncWaitCycles += appCycles() - (Name); } while(0)
+#define WII_PROFILE_TEX_UPLOAD_SCOPE FWiiProfileTexUploadScope WiiProfileTexUploadScope
+
+#else
+
+#define WII_PROFILE_DRAW_SCOPE
+#define WII_PROFILE_TIMER_START(Name)
+#define WII_PROFILE_GPU_WAIT_END(Name)
+#define WII_PROFILE_VSYNC_WAIT_END(Name)
+#define WII_PROFILE_TEX_UPLOAD_SCOPE
+
+#endif
+
+#endif

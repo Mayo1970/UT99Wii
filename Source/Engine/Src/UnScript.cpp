@@ -12,6 +12,9 @@ Revision history:
 #include "EnginePrivate.h"
 #include "UnRender.h"
 #include "UnNet.h"
+#ifdef WII_PROFILE
+#include "FWiiProfile.h"
+#endif
 
 /*-----------------------------------------------------------------------------
 	Tim's physics modes.
@@ -1498,7 +1501,12 @@ void AActor::ProcessState( FLOAT DeltaSeconds )
 		UState* OldStateNode = GetStateFrame()->StateNode;
 		guard(AActor::ProcessState);
 		if( ++GScriptEntryTag==1 )
+		{
 			clock(GScriptCycles);
+#ifdef WII_PROFILE
+			WiiProfileScriptBegin();
+#endif
+		}
 
 		// If a latent action is in progress, update it.
 		if( GetStateFrame()->LatentAction )
@@ -1521,7 +1529,12 @@ void AActor::ProcessState( FLOAT DeltaSeconds )
 			}
 		}
 		if( --GScriptEntryTag==0 )
+		{
 			unclock(GScriptCycles);
+#ifdef WII_PROFILE
+			WiiProfileScriptEnd();
+#endif
+		}
 		unguardf(( TEXT("Object %s, Old State %s, New State %s"), GetFullName(), OldStateNode->GetFullName(), GetStateFrame()->StateNode->GetFullName() ));
 	}
 }

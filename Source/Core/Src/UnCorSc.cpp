@@ -11,6 +11,9 @@ Revision history:
 =============================================================================*/
 
 #include "CorePrivate.h"
+#ifdef WII_PROFILE
+#include "FWiiProfile.h"
+#endif
 
 /*-----------------------------------------------------------------------------
 	Globals.
@@ -3748,7 +3751,12 @@ void UObject::ProcessEvent( UFunction* Function, void* Parms, void* UnusedResult
 
 	// Start timer.
 	if( ++GScriptEntryTag == 1 )
+	{
 		clock(GScriptCycles);
+#ifdef WII_PROFILE
+		WiiProfileScriptBegin();
+#endif
+	}
 
 	// Create a new local execution stack.
 	FFrame NewStack( this, Function, 0, appAlloca(Function->PropertiesSize) );
@@ -3768,7 +3776,12 @@ void UObject::ProcessEvent( UFunction* Function, void* Parms, void* UnusedResult
 
 	// Stop timer.
 	if( --GScriptEntryTag == 0 )
+	{
 		unclock(GScriptCycles);
+#ifdef WII_PROFILE
+		WiiProfileScriptEnd();
+#endif
+	}
 
 	unguardf(( TEXT("(%s, %s)"), GetFullName(), Function->GetFullName() ));
 }

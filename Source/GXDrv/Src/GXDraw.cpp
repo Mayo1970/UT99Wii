@@ -1,5 +1,8 @@
 #include "GXDrv.h"
 #include "WiiVideo.h"
+#ifdef WII_PROFILE
+#include "FWiiProfile.h"
+#endif
 
 #include <gccore.h>
 #include <math.h>
@@ -459,7 +462,12 @@ void UGXRenderDevice::Lock( FPlane FlashScale, FPlane FlashFog, FPlane ScreenCle
 	InvalidateState();
 	SetFixedState();
 	if( NeedsClear )
+	{
+#ifdef WII_PROFILE
+		WII_PROFILE_DRAW_SCOPE;
+#endif
 		DrawClear( ScreenClear, (RenderLockFlags & LOCKR_ClearScreen)!=0 );
+	}
 	NeedsClear = 0;
 	unguard;
 }
@@ -484,6 +492,9 @@ void UGXRenderDevice::SetSceneNode( FSceneNode* Frame )
 void UGXRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surface, FSurfaceFacet& Facet )
 {
 	guard(UGXRenderDevice::DrawComplexSurface);
+#ifdef WII_PROFILE
+	WII_PROFILE_DRAW_SCOPE;
+#endif
 	++ComplexSurfaceCalls;
 	if( !Surface.Texture || !SetScene(Frame) )
 		return;
@@ -559,6 +570,9 @@ void UGXRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surfa
 void UGXRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info, FTransTexture** Pts, int NumPts, DWORD PolyFlags, FSpanBuffer* Span )
 {
 	guard(UGXRenderDevice::DrawGouraudPolygon);
+#ifdef WII_PROFILE
+	WII_PROFILE_DRAW_SCOPE;
+#endif
 	++GouraudPolygonCalls;
 	if( NumPts<3 || !SetScene(Frame) )
 		return;
@@ -600,6 +614,9 @@ void UGXRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info,
 void UGXRenderDevice::DrawTile( FSceneNode* Frame, FTextureInfo& Info, FLOAT X, FLOAT Y, FLOAT XL, FLOAT YL, FLOAT U, FLOAT V, FLOAT UL, FLOAT VL, FSpanBuffer* Span, FLOAT Z, FPlane Color, FPlane Fog, DWORD PolyFlags )
 {
 	guard(UGXRenderDevice::DrawTile);
+#ifdef WII_PROFILE
+	WII_PROFILE_DRAW_SCOPE;
+#endif
 	++TileCalls;
 	if( XL==0.f || YL==0.f || !SetScene(Frame) )
 		return;
@@ -645,6 +662,9 @@ void UGXRenderDevice::DrawTile( FSceneNode* Frame, FTextureInfo& Info, FLOAT X, 
 void UGXRenderDevice::Draw2DLine( FSceneNode* Frame, FPlane Color, DWORD LineFlags, FVector P1, FVector P2 )
 {
 	guard(UGXRenderDevice::Draw2DLine);
+#ifdef WII_PROFILE
+	WII_PROFILE_DRAW_SCOPE;
+#endif
 	if( !SetScene(Frame) )
 		return;
 	SetBlend( 0 );
@@ -663,6 +683,9 @@ void UGXRenderDevice::Draw2DLine( FSceneNode* Frame, FPlane Color, DWORD LineFla
 void UGXRenderDevice::Draw2DPoint( FSceneNode* Frame, FPlane Color, DWORD LineFlags, FLOAT X1, FLOAT Y1, FLOAT X2, FLOAT Y2, FLOAT Z )
 {
 	guard(UGXRenderDevice::Draw2DPoint);
+#ifdef WII_PROFILE
+	WII_PROFILE_DRAW_SCOPE;
+#endif
 	if( !SetScene(Frame) )
 		return;
 	SetBlend( 0 );
@@ -683,6 +706,9 @@ void UGXRenderDevice::Draw2DPoint( FSceneNode* Frame, FPlane Color, DWORD LineFl
 void UGXRenderDevice::EndFlash()
 {
 	guard(UGXRenderDevice::EndFlash);
+#ifdef WII_PROFILE
+	WII_PROFILE_DRAW_SCOPE;
+#endif
 	// The last frame can be gone from memory here, so only its cached values are used.
 	if( GState.ColorMod==FPlane(0.f,0.f,0.f,0.f) || !GState.SceneValid || !GState.SceneVisible )
 		return;
@@ -702,6 +728,9 @@ void UGXRenderDevice::EndFlash()
 void UGXRenderDevice::ClearZ( FSceneNode* Frame )
 {
 	guard(UGXRenderDevice::ClearZ);
+#ifdef WII_PROFILE
+	WII_PROFILE_DRAW_SCOPE;
+#endif
 	DrawClear( FPlane(0.f,0.f,0.f,1.f), 0 );
 	unguard;
 }
@@ -727,7 +756,13 @@ void UGXRenderDevice::ReadPixels( FColor* Pixels )
 		GX_SetTexCopyDst( CopyWidth, CopyHeight, GX_TF_RGBA8, GX_FALSE );
 		GX_CopyTex( Copy, GX_FALSE );
 		GX_PixModeSync();
+#ifdef WII_PROFILE
+		WII_PROFILE_TIMER_START(ProfileGPUWaitStart);
+#endif
 		GX_DrawDone();
+#ifdef WII_PROFILE
+		WII_PROFILE_GPU_WAIT_END(ProfileGPUWaitStart);
+#endif
 		WiiVideoSetCopyFilter( 1 );
 		DCInvalidateRange( Copy, Bytes );
 		for( INT Y=0; Y<Height; ++Y )

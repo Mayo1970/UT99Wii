@@ -15,6 +15,19 @@
 #include "FOutputDeviceAnsiError.h"
 #include "FFeedbackContextAnsi.h"
 #include "Engine.h"
+#ifdef WII_PROFILE
+#include "FWiiProfile.h"
+void WiiProfileStartup();
+void WiiProfileBeginFrames( UEngine* Engine );
+void WiiProfileFrame( UEngine* Engine, DWORD FrameCycles, DWORD FrameNumber );
+void WiiProfilePrintSummary();
+#endif
+#ifdef UT99WII_PROFILE_RUN
+const TCHAR* WiiProfileRunStartupCommandLine();
+void WiiProfileRunInit( UEngine* Engine );
+UBOOL WiiProfileRunTick( UEngine* Engine );
+void WiiProfileRunFinish();
+#endif
 #if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE)
 #include "GXDrv.h"
 #endif
@@ -67,6 +80,9 @@ UBOOL RunWiiDrawTest();
 
 static FOutputDeviceFile WiiLogFile;
 static FOutputDeviceStdout WiiStdoutLog;
+#ifdef WII_PROFILE
+static UBOOL GProfileStarted = 0;
+#endif
 
 static UBOOL SetWiiLogFilename()
 {
@@ -695,6 +711,10 @@ static void MainLoop( UEngine* Engine )
 
 	GIsRunning = 1;
 	INT TickCount = 0;
+#ifdef WII_PROFILE
+	DWORD ProfileFrameNumber = 0;
+	WiiProfileBeginFrames( Engine );
+#endif
 #if !defined(UT99WII_SMOKE_TEST) && !defined(UT99WII_RENDER_SMOKE) && !defined(UT99WII_INPUT_TEST)
 	DOUBLE OldTime = appSeconds();
 #ifndef UT99WII_AUDIO_TEST
@@ -716,10 +736,16 @@ static void MainLoop( UEngine* Engine )
 #elif defined(UT99WII_NET_TEST)
 	WiiNetTestInit( Engine );
 #endif
+#ifdef UT99WII_PROFILE_RUN
+	WiiProfileRunInit( Engine );
+#endif
 
 	// URender::DrawWorld swallows the exception, so a critical error must also end the loop.
 	while( GIsRunning && !GIsRequestingExit && !GIsCriticalError )
 	{
+#ifdef WII_PROFILE
+		DWORD ProfileFrameStart = appCycles();
+#endif
 		WiiDrvPump();
 		WiiSocketPollNet();
 
@@ -730,6 +756,11 @@ static void MainLoop( UEngine* Engine )
 		FLOAT DeltaTime = NewTime - OldTime;
 #endif
 		Engine->Tick( DeltaTime );
+
+#ifdef UT99WII_PROFILE_RUN
+		if( WiiProfileRunTick( Engine ) )
+			GIsRequestingExit = 1;
+#endif
 
 #ifdef UT99WII_NET_TEST
 		if( WiiNetTestTick( Engine ) )
@@ -780,9 +811,16 @@ static void MainLoop( UEngine* Engine )
 			appSleep( Max(0.f,Delta) );
 		}
 #endif
+
+#ifdef WII_PROFILE
+		WiiProfileFrame( Engine, appCycles()-ProfileFrameStart, ++ProfileFrameNumber );
+#endif
 	}
 
 	GIsRunning = 0;
+#ifdef WII_PROFILE
+	WiiProfilePrintSummary();
+#endif
 	if( GIsCriticalError )
 		printf( "GErrorHist: %s\n", GErrorHist );
 #ifdef UT99WII_SMOKE_TEST
@@ -922,6 +960,9 @@ int main( int Argc, char** Argv )
 	if( !appWiiMemInit() )
 	{
 		printf( "UT99Wii: memory arenas could not be initialized\n" );
+#ifdef UT99WII_PROFILE_RUN
+		printf( "UTW_PROF FAIL: memory_init\nUT99Wii: exit\n" );
+#endif
 		return 1;
 	}
 	if( !WiiVideoInit() )
@@ -930,6 +971,9 @@ int main( int Argc, char** Argv )
 		printf( "UTW_DRAW FAIL: video initialization\nUTW_DRAW FAIL\nUT99Wii: exit\n" );
 #else
 		printf( "UT99Wii: video initialization failed\n" );
+#endif
+#ifdef UT99WII_PROFILE_RUN
+		printf( "UTW_PROF FAIL: video_init\nUT99Wii: exit\n" );
 #endif
 		return 1;
 	}
@@ -1075,7 +1119,7 @@ int main( int Argc, char** Argv )
 	FOutputDeviceAnsiError Error;
 	FFeedbackContextAnsi Warn;
 	appWiiMemLog( BootLog, TEXT("Boot") );
-#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_FULL_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST) || defined(UT99WII_NET_TEST) || defined(UT99WII_SETTINGS_TEST)
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_FULL_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST) || defined(UT99WII_NET_TEST) || defined(UT99WII_SETTINGS_TEST) || defined(UT99WII_PROFILE_RUN)
 	// Headless Dolphin has no screen, so send the engine log to its OSReport UART.
 	SYS_STDIO_Report( true );
 #endif
@@ -1083,9 +1127,11 @@ int main( int Argc, char** Argv )
 	if( !HasDataRoot )
 	{
 		printf( "Data root missing. Copy System/Core.u to sd:/apps/ut99wii/ or usb:/apps/ut99wii/.\nPress HOME to exit\n" );
-#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_FULL_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST) || defined(UT99WII_NET_TEST) || defined(UT99WII_SETTINGS_TEST)
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_FULL_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST) || defined(UT99WII_NET_TEST) || defined(UT99WII_SETTINGS_TEST) || defined(UT99WII_PROFILE_RUN)
 	#ifdef UT99WII_NET_TEST
 		printf( "UTW_NET FAIL missing_data_root\n" );
+	#elif defined(UT99WII_PROFILE_RUN)
+		printf( "UTW_PROF FAIL: missing_data_root\n" );
 	#elif defined(UT99WII_RENDER_SMOKE)
 		printf( "UTW_RENDER FAIL: missing data root\n" );
 	#elif defined(UT99WII_FULL_SMOKE)
@@ -1119,6 +1165,9 @@ int main( int Argc, char** Argv )
 	if( !SetWiiLogFilename() )
 	{
 		printf( "UT99Wii: log path exceeds the Wii path limit\n" );
+#ifdef UT99WII_PROFILE_RUN
+		printf( "UTW_PROF FAIL: log_path\n" );
+#endif
 		WiiDrvShutdown( &WiiLogFile );
 		return 1;
 	}
@@ -1129,7 +1178,11 @@ int main( int Argc, char** Argv )
 	const TCHAR* CommandLine = TEXT("DM-Deck16][?Game=Botpack.DeathMatchPlus?TimeLimit=0?FragLimit=0 INI=UnrealTournament.ini USERINI=User.ini");
 #else
 	// The engine reads a first token with no dash as the map URL.
+#ifdef UT99WII_PROFILE_RUN
+	const TCHAR* CommandLine = WiiProfileRunStartupCommandLine();
+#else
 	const TCHAR* CommandLine = TEXT("-INI=UnrealTournament.ini -USERINI=User.ini");
+#endif
 #endif
 
 	UEngine* Engine = NULL;
@@ -1149,6 +1202,8 @@ int main( int Argc, char** Argv )
 			printf( "UTW_RENDER FAIL: ini defaults\n" );
 #elif defined(UT99WII_FULL_SMOKE)
 			WiiFullSmokeSetFailure( TEXT("ini defaults") );
+#elif defined(UT99WII_PROFILE_RUN)
+			printf( "UTW_PROF FAIL: ini_defaults\n" );
 #else
 			printf( "UTW_SMOKE FAIL: ini defaults\n" );
 #endif
@@ -1160,6 +1215,10 @@ int main( int Argc, char** Argv )
 		GIsServer = GIsClient = GIsScriptable = 1;
 		GIsEditor = 0;
 		GLazyLoad = 1;
+#ifdef WII_PROFILE
+		WiiProfileStartup();
+		GProfileStarted = 1;
+#endif
 #ifdef UT99WII_SETTINGS_TEST
 		if( !WiiSettingsTestRun() )
 			printf( "UTW_SETTINGS FAIL: phase checks\n" );
@@ -1201,6 +1260,13 @@ int main( int Argc, char** Argv )
 		printf( "UTW_SETTINGS FAIL: startup exception\n" );
 #endif
 	}
+#ifdef WII_PROFILE
+	if( GProfileStarted )
+		WiiProfilePrintSummary();
+#endif
+#ifdef UT99WII_PROFILE_RUN
+	WiiProfileRunFinish();
+#endif
 #ifdef UT99WII_FULL_SMOKE
 	WiiFullSmokeFinish( Engine );
 #endif

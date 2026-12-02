@@ -1,4 +1,7 @@
 #include "WiiVideo.h"
+#ifdef WII_PROFILE
+#include "FWiiProfile.h"
+#endif
 
 #include <gccore.h>
 #include <ogc/color.h>
@@ -29,6 +32,17 @@ static int GBackFramebuffer = 1;
 static int GPresentedFrames = 0;
 static int GXfbFrames[2] = { 0, 0 };
 static char GStatusLine[256];
+#ifdef WII_PROFILE
+static volatile u32 GProfileRetrace = 0;
+static u32 GProfileLastRetrace = 0;
+static int GProfileHaveRetrace = 0;
+
+// libogc has no retrace counter getter, so the VI interrupt hands it over.
+static void WiiProfileRetrace( u32 RetraceCount )
+{
+	GProfileRetrace = RetraceCount;
+}
+#endif
 
 static int ClampSafeArea( int Percent )
 {
@@ -131,6 +145,9 @@ int WiiVideoStart(void)
 	GX_SetZMode( GX_TRUE, GX_ALWAYS, GX_TRUE );
 	GX_CopyDisp( GFramebuffers[GBackFramebuffer], GX_TRUE );
 	GX_DrawDone();
+#ifdef WII_PROFILE
+	VIDEO_SetPostRetraceCallback( WiiProfileRetrace );
+#endif
 	GGXStarted = 1;
 	return 1;
 }
@@ -173,14 +190,40 @@ void WiiVideoPresent( int VSync )
 {
 	if( !GGXStarted )
 		return;
+#ifdef WII_PROFILE
+	u32 Retrace = GProfileRetrace;
+	if( GProfileHaveRetrace )
+	{
+		u32 RetraceDelta = Retrace - GProfileLastRetrace;
+		if( RetraceDelta>1 )
+			G_WiiProfile.MissedVSyncs += RetraceDelta - 1;
+	}
+	GProfileLastRetrace = Retrace;
+	GProfileHaveRetrace = 1;
+	++G_WiiProfile.Presents;
+#endif
 	GX_SetColorUpdate( GX_TRUE );
 	GX_SetZMode( GX_TRUE, GX_ALWAYS, GX_TRUE );
 	GX_CopyDisp( GFramebuffers[GBackFramebuffer], GX_TRUE );
+#ifdef WII_PROFILE
+	WII_PROFILE_TIMER_START(ProfileGPUWaitStart);
+#endif
 	GX_DrawDone();
+#ifdef WII_PROFILE
+	WII_PROFILE_GPU_WAIT_END(ProfileGPUWaitStart);
+#endif
 	VIDEO_SetNextFramebuffer( GFramebuffers[GBackFramebuffer] );
 	VIDEO_Flush();
 	if( VSync )
+	{
+#ifdef WII_PROFILE
+		WII_PROFILE_TIMER_START(ProfileVSyncWaitStart);
+#endif
 		VIDEO_WaitVSync();
+#ifdef WII_PROFILE
+		WII_PROFILE_VSYNC_WAIT_END(ProfileVSyncWaitStart);
+#endif
+	}
 	++GPresentedFrames;
 	++GXfbFrames[GBackFramebuffer];
 	GBackFramebuffer ^= 1;

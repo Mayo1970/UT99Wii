@@ -70,6 +70,18 @@ if(UT99WII_LOG_FILE)
   target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_LOG_FILE)
 endif()
 
+if(UT99WII_PROFILE)
+  target_sources(${PROJECT_NAME} PRIVATE Src/WiiProfileRun.cpp)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_PROFILE_WINDOW=${UT99WII_PROFILE_WINDOW})
+endif()
+
+if(UT99WII_PROFILE_RUN)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE
+    UT99WII_PROFILE_RUN
+    UT99WII_PROFILE_SECONDS=${UT99WII_PROFILE_SECONDS}
+    "UT99WII_PROFILE_MAP=\"${UT99WII_PROFILE_MAP}\"")
+endif()
+
 set(LINK_PACKAGES ${INSTALL_TARGETS})
 target_link_libraries(${PROJECT_NAME} PRIVATE
   -Wl,--whole-archive ${LINK_PACKAGES} -Wl,--no-whole-archive

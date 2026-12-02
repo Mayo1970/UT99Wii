@@ -37,6 +37,14 @@ Short version:
 
 The game data is not included. It is copyrighted. You must supply it.
 
+## Profiling build
+
+Run `make prof` to build the instrumented DOL in `dist-prof/apps/ut99wii/`. The matching ELF with symbols stays at `build/wii-prof/WiiLaunch/UT99Wii.elf`; boot that ELF in Dolphin to use the debugger and JIT block profiler. A profile build can also be run with `sh tools/profile_run.sh`; it launches a timed bot match in Dolphin and saves the full log and parsed `PROF*` lines under `build/prof-run/`. Options: MAP (default DM-Deck16][), BOTS (8), DURATION (60 s), VSYNC (1), GFX (Null or Vulkan), RENDEV.
+
+Each `PROF` line summarizes a window of 60 frames by default. Enter `PROF` in the console to print the current partial window. `frame` is average/worst frame time; `tick` is level ticks; `script` is top-level UnrealScript time; `render` is the remaining CPU render time; `gx` is GX submission CPU time; `gpu` is CPU wait time for GX; `vsync` is time waiting for retrace; `other` is frame time outside `UGameEngine::Tick`; `tex` is average uploads/converted KiB/upload CPU time (mip reads from SD included); `draws` and `presents` are average draw calls and total presents; and `missed` is missed retraces in the window. `PROFWORST` gives the worst frame's breakdown. Script time overlaps tick and rendering because UnrealScript also runs from HUD and window drawing. `PROFLOAD` marks a level change or a frame over one second; those frames are left out of the windows and of `PROFSUM`. `PROFSUM` reports run averages, worst frame, missed retraces, the share over 16.7 ms, and the share of windows with no missed retraces.
+
+Dolphin timings are emulated and do not predict Wii performance directly. The hardware measurement check is UTW-25.
+
 ## LAN play
 
 Set up the Wii's Internet connection in Wii Settings before hosting or joining a LAN match. Allow UDP ports 7777, 7778, and 8777 through the network firewall.

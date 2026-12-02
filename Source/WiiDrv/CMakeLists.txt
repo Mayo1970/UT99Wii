@@ -18,6 +18,10 @@ if(UT99WII_INPUT_TEST)
   target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_INPUT_TEST)
 endif()
 
+if(UT99WII_NET_TEST)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_NET_TEST)
+endif()
+
 if(UT99WII_AUDIO_TEST)
   target_compile_definitions(${PROJECT_NAME} PRIVATE UT99WII_AUDIO_TEST)
 endif()

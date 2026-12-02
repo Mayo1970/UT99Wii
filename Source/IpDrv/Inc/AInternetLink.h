@@ -5,6 +5,9 @@
 
 	AInternetLink();
 	void Destroy();
+#ifdef PLATFORM_WII
+	void Spawned();
+#endif
 	UBOOL Tick( FLOAT DeltaTime, enum ELevelTick TickType );	
 	SOCKET& GetSocket() 
 	{ 

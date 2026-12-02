@@ -23,6 +23,13 @@
 void WiiInputTestInit( UEngine* Engine );
 UBOOL WiiInputTestTick( UEngine* Engine, INT TickCount );
 #endif
+#ifdef UT99WII_NET_TEST
+#include "WiiInput.h"
+const TCHAR* WiiNetTestStartupCommandLine();
+void WiiNetTestInit( UEngine* Engine );
+UBOOL WiiNetTestTick( UEngine* Engine );
+#endif
+extern void WiiSocketPollNet();
 #ifdef UT99WII_AUDIO_TEST
 #include "WiiAudio.h"
 void WiiAudioTestInit( UEngine* Engine );
@@ -698,12 +705,15 @@ static void MainLoop( UEngine* Engine )
 #elif defined(UT99WII_AUDIO_TEST)
 	Engine->Client->Viewports(0)->Actor->bReadyToPlay = 1;
 	WiiAudioTestInit( Engine );
+#elif defined(UT99WII_NET_TEST)
+	WiiNetTestInit( Engine );
 #endif
 
 	// URender::DrawWorld swallows the exception, so a critical error must also end the loop.
 	while( GIsRunning && !GIsRequestingExit && !GIsCriticalError )
 	{
 		WiiDrvPump();
+		WiiSocketPollNet();
 
 #if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST)
 		FLOAT DeltaTime = 1.f / 60.f;
@@ -712,6 +722,11 @@ static void MainLoop( UEngine* Engine )
 		FLOAT DeltaTime = NewTime - OldTime;
 #endif
 		Engine->Tick( DeltaTime );
+
+#ifdef UT99WII_NET_TEST
+		if( WiiNetTestTick( Engine ) )
+			GIsRequestingExit = 1;
+#endif
 
 #ifdef UT99WII_RENDER_SMOKE
 		if( WiiRenderSmokeTick( Engine ) )
@@ -1042,7 +1057,7 @@ int main( int Argc, char** Argv )
 	FOutputDeviceAnsiError Error;
 	FFeedbackContextAnsi Warn;
 	appWiiMemLog( BootLog, TEXT("Boot") );
-#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST)
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST) || defined(UT99WII_NET_TEST)
 	// Headless Dolphin has no screen, so send the engine log to its OSReport UART.
 	SYS_STDIO_Report( true );
 #endif
@@ -1050,8 +1065,10 @@ int main( int Argc, char** Argv )
 	if( !HasDataRoot )
 	{
 		printf( "Data root missing. Copy System/Core.u to sd:/apps/ut99wii/ or usb:/apps/ut99wii/.\nPress HOME to exit\n" );
-#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST)
-	#ifdef UT99WII_RENDER_SMOKE
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST) || defined(UT99WII_NET_TEST)
+	#ifdef UT99WII_NET_TEST
+		printf( "UTW_NET FAIL missing_data_root\n" );
+	#elif defined(UT99WII_RENDER_SMOKE)
 		printf( "UTW_RENDER FAIL: missing data root\n" );
 	#elif defined(UT99WII_INPUT_TEST)
 		printf( "UTW_INPUT FAIL: missing data root\n" );
@@ -1084,7 +1101,9 @@ int main( int Argc, char** Argv )
 		return 1;
 	}
 
-#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST)
+#if defined(UT99WII_NET_TEST)
+	const TCHAR* CommandLine = WiiNetTestStartupCommandLine();
+#elif defined(UT99WII_SMOKE_TEST) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST)
 	const TCHAR* CommandLine = TEXT("DM-Deck16][?Game=Botpack.DeathMatchPlus?TimeLimit=0?FragLimit=0 INI=UnrealTournament.ini USERINI=User.ini");
 #else
 	// The engine reads a first token with no dash as the map URL.
@@ -1123,6 +1142,9 @@ int main( int Argc, char** Argv )
 #endif
 #ifdef UT99WII_AUDIO_TEST
 		printf( "UTW_AUDIO FAIL engine_startup_or_tick 0\n" );
+#endif
+#ifdef UT99WII_NET_TEST
+		printf( "UTW_NET FAIL engine_startup_or_tick\n" );
 #endif
 	}
 	WiiDrvShutdown( &WiiLogFile );

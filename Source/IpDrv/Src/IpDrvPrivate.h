@@ -97,13 +97,21 @@ class FResolveInfo
 public:
 	// Variables.
 	in_addr Addr;
+#ifdef PLATFORM_WII
+	volatile DWORD ThreadId;
+#else
 	DWORD   ThreadId;
+#endif
 	TCHAR   HostName[256];
 	TCHAR   Error[256];
 
 	#if __GNUG__
 	pthread_t	ResolveThread;
 	#endif
+#ifdef PLATFORM_WII
+	UBOOL		bThreadCreated;
+	volatile UBOOL bCancel;
+#endif
 
 	// Functions.
 	FResolveInfo( const TCHAR* InHostName )
@@ -111,6 +119,10 @@ public:
 		debugf( TEXT("Resolving %s..."), InHostName );
 		appStrcpy( HostName, InHostName );
 		*Error = 0;
+#ifdef PLATFORM_WII
+		bThreadCreated = 0;
+		bCancel = 0;
+#endif
 
 #if _MSC_VER
 		HANDLE hThread = CreateThread( NULL, 0, ResolveThreadEntry, this, 0, &ThreadId );
@@ -120,14 +132,42 @@ public:
 		ThreadId = 1;
 		pthread_attr_t ThreadAttributes;
 		pthread_attr_init( &ThreadAttributes );
+#ifdef PLATFORM_WII
+		pthread_attr_setstacksize( &ThreadAttributes, 32768 );
+		INT CreateResult = pthread_create( &ResolveThread, &ThreadAttributes, &ResolveThreadEntry, this );
+		pthread_attr_destroy( &ThreadAttributes );
+		if( CreateResult )
+		{
+			appSprintf( Error, TEXT("pthread_create failed (%i)"), CreateResult );
+			ThreadId = 0;
+		}
+		else
+			bThreadCreated = 1;
+#else
 		pthread_attr_setdetachstate( &ThreadAttributes, PTHREAD_CREATE_DETACHED );
 		pthread_create( &ResolveThread, &ThreadAttributes, &ResolveThreadEntry, this );
 #endif
+#endif
 
 	}
+#ifdef PLATFORM_WII
+	~FResolveInfo()
+	{
+		bCancel = 1;
+		if( bThreadCreated )
+			pthread_join( ResolveThread, NULL );
+	}
+#endif
 	UBOOL Resolved()
 	{
+#ifdef PLATFORM_WII
+		if( ThreadId!=0 )
+			return 0;
+		__sync_synchronize();
+		return 1;
+#else
 		return ThreadId==0;
+#endif
 	}
 	const TCHAR* GetError()
 	{
@@ -183,6 +223,33 @@ inline int bindnextport( SOCKET s, struct sockaddr_in* addr, int portcount, int 
 inline int getlocalhostaddr( FOutputDevice& Out, in_addr &HostAddr )
 {
 	guard(getlocalhostaddr);
+#ifdef PLATFORM_WII
+	TCHAR Home[256]=TEXT("");
+	IpSetInt( HostAddr, INADDR_ANY );
+	if( Parse(appCmdLine(),TEXT("MULTIHOME="),Home,ARRAY_COUNT(Home)) )
+	{
+		TCHAR *A, *B, *C, *D;
+		A=Home;
+		if( (B=appStrchr(A,'.'))!=NULL && (C=appStrchr(B+1,'.'))!=NULL && (D=appStrchr(C+1,'.'))!=NULL )
+			IpSetBytes( HostAddr, appAtoi(A), appAtoi(B+1), appAtoi(C+1), appAtoi(D+1) );
+		else
+			Out.Logf( TEXT("Invalid multihome IP address %s"), Home );
+		return 0;
+	}
+	HostAddr = WiiSocketGetHostIP();
+	if( !HostAddr.s_addr )
+	{
+		Out.Logf( TEXT("libogc network is unavailable") );
+		return 0;
+	}
+	static UBOOL First=0;
+	if( !First )
+	{
+		First = 1;
+		debugf( NAME_Init, TEXT("%s: local address %s"), SOCKET_API, *IpString(HostAddr) );
+	}
+	return ParseParam(appCmdLine(),TEXT("PRIMARYNET")) ? 0 : 1;
+#else
 	int CanBindAll = 0;
 	IpSetInt( HostAddr, INADDR_ANY );
 	TCHAR Home[256]=TEXT(""), HostName[256]=TEXT("");
@@ -258,6 +325,7 @@ inline int getlocalhostaddr( FOutputDevice& Out, in_addr &HostAddr )
 		}
 	}
 	return CanBindAll;
+#endif
 	unguard;
 }
 

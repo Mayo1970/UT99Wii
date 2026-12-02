@@ -28,7 +28,12 @@ AInternetLink::AInternetLink()
 {
 	guard(AInternetLink::AInternetLink);
 	FString Error;
+#ifdef PLATFORM_WII
+	// A spawn must not block the game while the network starts.
+	InitSockets( Error, 0 );
+#else
 	InitSockets( Error );
+#endif
 
 	LinkMode     = MODE_Text;
 	ReceiveMode  = RMODE_Event;
@@ -40,12 +45,30 @@ AInternetLink::AInternetLink()
 	unguard;
 }
 
+#ifdef PLATFORM_WII
+// StaticConstructObject restores the actor data after the constructor, so its values are lost.
+void AInternetLink::Spawned()
+{
+	guard(AInternetLink::Spawned);
+	Super::Spawned();
+	LinkMode     = MODE_Text;
+	ReceiveMode  = RMODE_Event;
+	Socket       = INVALID_SOCKET;
+	RemoteSocket = INVALID_SOCKET;
+	unguard;
+}
+#endif
+
 //
 // Destroy.
 //
 void AInternetLink::Destroy()
 {
 	guard(AInternetLink::Destroy);
+#ifdef PLATFORM_WII
+	delete GetResolveInfo();
+	GetResolveInfo() = NULL;
+#endif
 	Super::Destroy();
 	unguard;
 }

@@ -715,6 +715,8 @@ CORE_API const TCHAR* appComputerName()
 		return 0;
 	}
 		appStrcpy( Result, "localhost" );
+#elif defined(PLATFORM_WII)
+		appStrcpy( Result, TEXT("wii") );
 #else
 		gethostname( Result, sizeof(Result) );
 #endif
@@ -845,6 +847,9 @@ char* appUnixPath( const TCHAR* Path )
 	Networking.
 -----------------------------------------------------------------------------*/
 
+#ifdef PLATFORM_WII
+extern "C" unsigned int net_gethostip( void );
+#endif
 unsigned long appGetLocalIP( void )
 {
 	static unsigned long LocalIP = 0;
@@ -867,6 +872,8 @@ unsigned long appGetLocalIP( void )
 			// No network device available, use loopback
 			LocalIP = 0x0100007F; // 127.0.0.1 in network byte order
 		}
+#elif defined(PLATFORM_WII)
+		LocalIP = net_gethostip();
 #else
 		struct hostent *Hostinfo;
 		char Hostname[256];

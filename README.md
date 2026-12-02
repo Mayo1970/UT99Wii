@@ -37,6 +37,10 @@ Short version:
 
 The game data is not included. It is copyrighted. You must supply it.
 
+## LAN play
+
+Set up the Wii's Internet connection in Wii Settings before hosting or joining a LAN match. Allow UDP ports 7777, 7778, and 8777 through the network firewall.
+
 ## Wii controls
 
 Planned default layout. You can rebind controls in the game options.

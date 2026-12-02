@@ -35,8 +35,12 @@
 	#define WSANO_DATA			NO_DATA
 	#define LPSOCKADDR			sockaddr*
 
+	#ifdef PLATFORM_WII
+	#include "WiiSocket.h"
+	#else
 	#define closesocket			close
 	#define ioctlsocket			ioctl
+	#endif
 	#define WSAGetLastError()	errno
 
 	#define GCC_OPT_INT_CAST	(DWORD*)
@@ -79,7 +83,11 @@ static inline int ioctlsocket( int fd, int opt, void* val )
 	Functions.
 ----------------------------------------------------------------------------*/
 
+#ifdef PLATFORM_WII
+UBOOL InitSockets( FString& Error, UBOOL bWait=1 );
+#else
 UBOOL InitSockets( FString& Error );
+#endif
 TCHAR* SocketError( INT Code=-1 );
 UBOOL IpMatches( sockaddr_in& A, sockaddr_in& B );
 void IpGetBytes( in_addr Addr, BYTE& Ip1, BYTE& Ip2, BYTE& Ip3, BYTE& Ip4 );

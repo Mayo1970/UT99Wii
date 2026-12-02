@@ -13,6 +13,7 @@ class FOutputDeviceFile;
 #endif
 
 WIIDRV_API UBOOL WiiDrvInit( INT Argc, char** Argv );
+WIIDRV_API UBOOL WiiDrvPrepareInis();
 WIIDRV_API const char* WiiDrvDataRoot();
 WIIDRV_API void WiiDrvPump();
 WIIDRV_API DWORD WiiDrvGetPadMask();

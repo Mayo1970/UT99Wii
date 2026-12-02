@@ -268,5 +268,9 @@ void WiiDrvShutdown( FOutputDeviceFile* LogFile )
 		delete LogFile->LogAr;
 		LogFile->LogAr = NULL;
 	}
-	ReturnToLoader();
+	// Dolphin's hot reset (no loader stub) resumes right after this call; spin there, not in the next function.
+	void (*volatile Finish)() = ReturnToLoader;
+	Finish();
+	for( ;; )
+		asm volatile( "" );
 }

@@ -1432,6 +1432,9 @@ CORE_API UBOOL appSaveStringToFile( const FString& String, const TCHAR* Filename
 			AnsiBuffer(i) = ToAnsi((*String)[i]);
 		Ar->Serialize( const_cast<ANSICHAR*>(&AnsiBuffer(0)), String.Len() );
 	}
+#if defined(PLATFORM_WII)
+	Success = Ar->Close();
+#endif
 	delete Ar;
 	if( !Success )
 		GFileManager->Delete( Filename );

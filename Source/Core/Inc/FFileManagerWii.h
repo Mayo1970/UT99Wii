@@ -7,9 +7,11 @@
 
 #include "FFileManagerLinux.h"
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 class FFileManagerWii : public FFileManagerLinux
 {
@@ -44,6 +46,40 @@ private:
 	}
 
 public:
+	UBOOL Move( const TCHAR* Dest, const TCHAR* Src, UBOOL ReplaceExisting=1, UBOOL EvenIfReadOnly=0, UBOOL Attributes=0 )
+	{
+		guard(FFileManagerWii::Move);
+		(void)Attributes;
+		// appToAnsi may share one static buffer, so copy both paths.
+		char AnsiDest[1024];
+		char AnsiSrc[1024];
+		if( appStrlen(Dest)>=sizeof(AnsiDest) || appStrlen(Src)>=sizeof(AnsiSrc) )
+			return 0;
+		strcpy( AnsiDest, appToAnsi(Dest) );
+		strcpy( AnsiSrc, appToAnsi(Src) );
+		struct stat SourceInfo;
+		if( stat(AnsiSrc,&SourceInfo)!=0 )
+			return 0;
+		if( EvenIfReadOnly )
+			chmod( AnsiSrc, S_IRUSR | S_IWUSR );
+		if( ReplaceExisting )
+		{
+			if( EvenIfReadOnly )
+				chmod( AnsiDest, S_IRUSR | S_IWUSR );
+			if( unlink(AnsiDest)!=0 && errno!=ENOENT )
+				return 0;
+		}
+		else
+		{
+			struct stat DestInfo;
+			if( stat(AnsiDest,&DestInfo)==0 )
+				return 0;
+		}
+		// FAT rename cannot replace an existing destination.
+		return rename( AnsiSrc, AnsiDest )==0;
+		unguard;
+	}
+
 	TArray<FString> FindFiles( const TCHAR* Filename, UBOOL Files, UBOOL Directories )
 	{
 		guard(FFileManagerWii::FindFiles);

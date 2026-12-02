@@ -74,7 +74,6 @@ public:
 		guard(FConfigFile::Write);
 		if( !Dirty || NoSave )
 			return 1;
-		Dirty = 0;
 		FString Text;
 		for( TIterator It(*this); It; ++It )
 		{
@@ -83,7 +82,57 @@ public:
 				Text += FString::Printf( TEXT("%s=%s\r\n"), *It2.Key(), *It2.Value() );
 			Text += FString::Printf( TEXT("\r\n") );
 		}
+		#if defined(PLATFORM_WII)
+		Text += TEXT(";UT99WII_COMPLETE\r\n");
+		TCHAR TempFilename[512];
+		TCHAR BackupFilename[512];
+		if( appStrlen(Filename)+5>ARRAY_COUNT(TempFilename)
+		|| appStrlen(Filename)+5>ARRAY_COUNT(BackupFilename) )
+		{
+			debugf( TEXT("Config write failed: %s (path bounds)"), Filename );
+			Dirty = 1;
+			return 0;
+		}
+		appStrcpy( TempFilename, Filename );
+		appStrcat( TempFilename, TEXT(".tmp") );
+		appStrcpy( BackupFilename, Filename );
+		appStrcat( BackupFilename, TEXT(".bak") );
+		if( !appSaveStringToFile(Text,TempFilename,GFileManager) )
+		{
+			debugf( TEXT("Config write failed: %s (temp write)"), Filename );
+			Dirty = 1;
+			return 0;
+		}
+		if( GFileManager->FileSize(Filename)>=0 )
+		{
+			// Keep the current file until the completed temp is ready for its rename.
+			if( !GFileManager->Delete(BackupFilename,0,1) )
+			{
+				debugf( TEXT("Config write failed: %s (old backup delete)"), Filename );
+				Dirty = 1;
+				return 0;
+			}
+			if( !GFileManager->Move(BackupFilename,Filename,0,1,0) )
+			{
+				debugf( TEXT("Config write failed: %s (target to backup)"), Filename );
+				Dirty = 1;
+				return 0;
+			}
+		}
+		if( !GFileManager->Move(Filename,TempFilename,0,1,0) )
+		{
+			if( GFileManager->FileSize(Filename)<0 && GFileManager->FileSize(BackupFilename)>=0 )
+				GFileManager->Move( Filename, BackupFilename, 0, 1, 0 );
+			debugf( TEXT("Config write failed: %s (temp to target)"), Filename );
+			Dirty = 1;
+			return 0;
+		}
+		Dirty = 0;
+		return 1;
+		#else
+		Dirty = 0;
 		return appSaveStringToFile( Text, Filename );
+		#endif
 		unguard;
 	}
 };

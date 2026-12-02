@@ -29,6 +29,9 @@ const TCHAR* WiiNetTestStartupCommandLine();
 void WiiNetTestInit( UEngine* Engine );
 UBOOL WiiNetTestTick( UEngine* Engine );
 #endif
+#ifdef UT99WII_SETTINGS_TEST
+UBOOL WiiSettingsTestRun();
+#endif
 extern void WiiSocketPollNet();
 #ifdef UT99WII_AUDIO_TEST
 #include "WiiAudio.h"
@@ -948,6 +951,8 @@ int main( int Argc, char** Argv )
 			printf( "UTW_TEX FAIL: mount and data root\n" );
 		else if( !SetWiiLogFilename() )
 			printf( "UTW_TEX FAIL: log filename bounds\n" );
+		else if( !WiiDrvPrepareInis() )
+			printf( "UTW_TEX FAIL: ini defaults\n" );
 		else
 		{
 			appInit( TEXT("UT99Wii"), TEXT("INI=UnrealTournament.ini USERINI=User.ini"),
@@ -989,6 +994,8 @@ int main( int Argc, char** Argv )
 			printf( "UTW_DRAW FAIL: mount and data root\n" );
 		else if( !SetWiiLogFilename() )
 			printf( "UTW_DRAW FAIL: log filename bounds\n" );
+		else if( !WiiDrvPrepareInis() )
+			printf( "UTW_DRAW FAIL: ini defaults\n" );
 		else
 		{
 			appInit( TEXT("UT99Wii"), TEXT("INI=UnrealTournament.ini USERINI=User.ini"),
@@ -1026,6 +1033,8 @@ int main( int Argc, char** Argv )
 			Failure = TEXT("mount and data root");
 		else if( !SetWiiLogFilename() )
 			Failure = TEXT("log filename bounds");
+		else if( !WiiDrvPrepareInis() )
+			Failure = TEXT("ini defaults");
 		else
 		{
 			appInit( TEXT("UT99Wii"), TEXT("INI=UnrealTournament.ini USERINI=User.ini"),
@@ -1057,7 +1066,7 @@ int main( int Argc, char** Argv )
 	FOutputDeviceAnsiError Error;
 	FFeedbackContextAnsi Warn;
 	appWiiMemLog( BootLog, TEXT("Boot") );
-#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST) || defined(UT99WII_NET_TEST)
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST) || defined(UT99WII_NET_TEST) || defined(UT99WII_SETTINGS_TEST)
 	// Headless Dolphin has no screen, so send the engine log to its OSReport UART.
 	SYS_STDIO_Report( true );
 #endif
@@ -1065,13 +1074,15 @@ int main( int Argc, char** Argv )
 	if( !HasDataRoot )
 	{
 		printf( "Data root missing. Copy System/Core.u to sd:/apps/ut99wii/ or usb:/apps/ut99wii/.\nPress HOME to exit\n" );
-#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST) || defined(UT99WII_NET_TEST)
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST) || defined(UT99WII_NET_TEST) || defined(UT99WII_SETTINGS_TEST)
 	#ifdef UT99WII_NET_TEST
 		printf( "UTW_NET FAIL missing_data_root\n" );
 	#elif defined(UT99WII_RENDER_SMOKE)
 		printf( "UTW_RENDER FAIL: missing data root\n" );
 	#elif defined(UT99WII_INPUT_TEST)
 		printf( "UTW_INPUT FAIL: missing data root\n" );
+	#elif defined(UT99WII_SETTINGS_TEST)
+		printf( "UTW_SETTINGS FAIL: missing data root\n" );
 	#elif defined(UT99WII_AUDIO_TEST)
 		printf( "UTW_AUDIO FAIL missing_data_root 0\n" );
 	#else
@@ -1113,16 +1124,40 @@ int main( int Argc, char** Argv )
 	UEngine* Engine = NULL;
 	try
 	{
+		if( !WiiDrvPrepareInis() )
+		{
+#ifdef UT99WII_SETTINGS_TEST
+			printf( "UTW_SETTINGS FAIL: ini defaults\n" );
+#elif defined(UT99WII_INPUT_TEST)
+			printf( "UTW_INPUT FAIL: ini defaults\n" );
+#elif defined(UT99WII_AUDIO_TEST)
+			printf( "UTW_AUDIO FAIL ini_defaults 0\n" );
+#elif defined(UT99WII_NET_TEST)
+			printf( "UTW_NET FAIL ini_defaults\n" );
+#elif defined(UT99WII_RENDER_SMOKE)
+			printf( "UTW_RENDER FAIL: ini defaults\n" );
+#else
+			printf( "UTW_SMOKE FAIL: ini defaults\n" );
+#endif
+		}
+		else
+		{
 		appInit( TEXT("UT99Wii"), CommandLine, &appWiiMalloc(), WiiEngineLog(), &Error, &Warn,
 			&FileManager, FConfigCacheIni::Factory, 1 );
 		GIsServer = GIsClient = GIsScriptable = 1;
 		GIsEditor = 0;
 		GLazyLoad = 1;
+#ifdef UT99WII_SETTINGS_TEST
+		if( !WiiSettingsTestRun() )
+			printf( "UTW_SETTINGS FAIL: phase checks\n" );
+#else
 		Engine = InitWiiEngine();
 		if( Engine )
 			MainLoop( Engine );
 		else
 			appErrorf( TEXT("Wii engine initialization failed.") );
+#endif
+		}
 	}
 	catch( ... )
 	{
@@ -1145,6 +1180,9 @@ int main( int Argc, char** Argv )
 #endif
 #ifdef UT99WII_NET_TEST
 		printf( "UTW_NET FAIL engine_startup_or_tick\n" );
+#endif
+#ifdef UT99WII_SETTINGS_TEST
+		printf( "UTW_SETTINGS FAIL: startup exception\n" );
 #endif
 	}
 	WiiDrvShutdown( &WiiLogFile );

@@ -38,7 +38,7 @@ The game data is not included. It is copyrighted. You must supply it.
 
 Copy these folders from your Unreal Tournament v400 PC installation to `apps/ut99wii/`:
 
-1. `System/`: copy the `.u` and `.int` files. Do not copy the `.exe`, `.dll` and `.ini` files. The Wii build uses its own `.ini` files.
+1. `System/`: copy the `.u` and `.int` files. Do not copy the PC application files. The DOL provides its Wii settings.
 2. `Maps/`
 3. `Textures/`
 4. `Sounds/`
@@ -52,8 +52,6 @@ apps/ut99wii/
   meta.xml
   icon.png
   System/
-    UnrealTournament.ini   (from the Wii build)
-    User.ini               (from the Wii build)
     *.u
     *.int
   Maps/
@@ -74,9 +72,12 @@ Step 1 needs a loader that gives the DOL path, such as the Homebrew Channel. Ste
 
 ## Settings and logs
 
-The game writes these files to `apps/ut99wii/System/`:
+The DOL contains its own INI defaults. It writes them to `apps/ut99wii/System/` on first boot.
 
-- `UnrealTournament.ini` and `User.ini`: settings and control bindings.
+If the System folder has an old PC settings file, the game keeps it with the `.pc.bak` suffix and writes Wii settings.
+
+The game also writes this file to `apps/ut99wii/System/`:
+
 - `ut99wii.log`: log file. Only in a build with the CMake option `-DUT99WII_LOG_FILE=ON`.
 
 ## Launch the game

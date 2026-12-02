@@ -18,6 +18,11 @@
 #if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE)
 #include "GXDrv.h"
 #endif
+#ifdef UT99WII_FULL_SMOKE
+void WiiFullSmokeSetFailure( const TCHAR* Reason );
+UBOOL WiiFullSmokeTick( UEngine* Engine );
+void WiiFullSmokeFinish( UEngine* Engine );
+#endif
 #ifdef UT99WII_INPUT_TEST
 #include "WiiInput.h"
 void WiiInputTestInit( UEngine* Engine );
@@ -731,6 +736,10 @@ static void MainLoop( UEngine* Engine )
 			GIsRequestingExit = 1;
 #endif
 
+#ifdef UT99WII_FULL_SMOKE
+		WiiFullSmokeTick( Engine );
+#endif
+
 #ifdef UT99WII_RENDER_SMOKE
 		if( WiiRenderSmokeTick( Engine ) )
 			GIsRequestingExit = 1;
@@ -1066,7 +1075,7 @@ int main( int Argc, char** Argv )
 	FOutputDeviceAnsiError Error;
 	FFeedbackContextAnsi Warn;
 	appWiiMemLog( BootLog, TEXT("Boot") );
-#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST) || defined(UT99WII_NET_TEST) || defined(UT99WII_SETTINGS_TEST)
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_FULL_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST) || defined(UT99WII_NET_TEST) || defined(UT99WII_SETTINGS_TEST)
 	// Headless Dolphin has no screen, so send the engine log to its OSReport UART.
 	SYS_STDIO_Report( true );
 #endif
@@ -1074,11 +1083,13 @@ int main( int Argc, char** Argv )
 	if( !HasDataRoot )
 	{
 		printf( "Data root missing. Copy System/Core.u to sd:/apps/ut99wii/ or usb:/apps/ut99wii/.\nPress HOME to exit\n" );
-#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST) || defined(UT99WII_NET_TEST) || defined(UT99WII_SETTINGS_TEST)
+#if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_FULL_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST) || defined(UT99WII_NET_TEST) || defined(UT99WII_SETTINGS_TEST)
 	#ifdef UT99WII_NET_TEST
 		printf( "UTW_NET FAIL missing_data_root\n" );
 	#elif defined(UT99WII_RENDER_SMOKE)
 		printf( "UTW_RENDER FAIL: missing data root\n" );
+	#elif defined(UT99WII_FULL_SMOKE)
+		printf( "UTW_FULL FAIL: missing data root\n" );
 	#elif defined(UT99WII_INPUT_TEST)
 		printf( "UTW_INPUT FAIL: missing data root\n" );
 	#elif defined(UT99WII_SETTINGS_TEST)
@@ -1136,6 +1147,8 @@ int main( int Argc, char** Argv )
 			printf( "UTW_NET FAIL ini_defaults\n" );
 #elif defined(UT99WII_RENDER_SMOKE)
 			printf( "UTW_RENDER FAIL: ini defaults\n" );
+#elif defined(UT99WII_FULL_SMOKE)
+			WiiFullSmokeSetFailure( TEXT("ini defaults") );
 #else
 			printf( "UTW_SMOKE FAIL: ini defaults\n" );
 #endif
@@ -1172,6 +1185,9 @@ int main( int Argc, char** Argv )
 #ifdef UT99WII_RENDER_SMOKE
 		printf( "UTW_RENDER FAIL: engine startup or tick error\n" );
 #endif
+#ifdef UT99WII_FULL_SMOKE
+		WiiFullSmokeSetFailure( TEXT("startup exception") );
+#endif
 #ifdef UT99WII_INPUT_TEST
 		printf( "UTW_INPUT FAIL: engine startup or tick error\n" );
 #endif
@@ -1185,6 +1201,9 @@ int main( int Argc, char** Argv )
 		printf( "UTW_SETTINGS FAIL: startup exception\n" );
 #endif
 	}
+#ifdef UT99WII_FULL_SMOKE
+	WiiFullSmokeFinish( Engine );
+#endif
 	WiiDrvShutdown( &WiiLogFile );
 #endif
 }

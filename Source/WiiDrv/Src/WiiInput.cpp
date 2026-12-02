@@ -31,7 +31,7 @@ void UWiiInput::StaticConstructor()
 	unguard;
 }
 
-#ifdef UT99WII_INPUT_TEST
+#if defined(UT99WII_INPUT_TEST) || defined(UT99WII_NET_TEST)
 static FWiiRawPads* GTestRawPads = NULL;
 static BYTE GTestEvents[IK_MAX][IST_MAX];
 static BYTE GTestEventCounts[IK_MAX][IST_MAX];
@@ -119,7 +119,7 @@ void WiiInputReadHardware( FWiiRawPads& Raw )
 {
 	guard(WiiInputReadHardware);
 	appMemzero( &Raw, sizeof(Raw) );
-#ifdef UT99WII_INPUT_TEST
+#if defined(UT99WII_INPUT_TEST) || defined(UT99WII_NET_TEST)
 	if( GTestRawPads )
 	{
 		Raw = *GTestRawPads;
@@ -425,7 +425,7 @@ static FLOAT GAxisState[4];
 
 static void WiiInputEvent( UEngine* Engine, UViewport* Viewport, INT Key, EInputAction Action, FLOAT Delta=0.f )
 {
-#ifdef UT99WII_INPUT_TEST
+#if defined(UT99WII_INPUT_TEST) || defined(UT99WII_NET_TEST)
 	if( Key>0 && Key<IK_MAX && Action>=IST_None && Action<IST_MAX )
 	{
 		GTestEvents[Key][Action] = 1;

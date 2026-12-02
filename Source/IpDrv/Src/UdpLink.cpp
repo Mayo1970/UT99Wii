@@ -47,6 +47,10 @@ void AUdpLink::execBindPort( FFrame& Stack, RESULT_DECL )
 	P_GET_INT_OPTX(InPort,0);
 	P_GET_UBOOL_OPTX(bUseNextAvailable,0);
 	P_FINISH;
+#ifdef PLATFORM_WII
+	FString InitError;
+	GInitialized = InitSockets( InitError, 0 );
+#endif
 	if( GInitialized )
 	{
 		if( GetSocket()==INVALID_SOCKET )
@@ -68,7 +72,7 @@ void AUdpLink::execBindPort( FFrame& Stack, RESULT_DECL )
 					INT boundport = bindnextport( Socket, &Addr, bUseNextAvailable ? 20 : 1, 1 );
 					if( boundport )
 					{
-						#if __GNUG__
+						#if __GNUG__ && !defined(PLATFORM_WII)
 						INT pd_flags;
 						pd_flags = fcntl( Socket, F_GETFL, 0 );
 						pd_flags |= O_NONBLOCK;
@@ -95,7 +99,12 @@ void AUdpLink::execBindPort( FFrame& Stack, RESULT_DECL )
 		}
 		else Stack.Logf( TEXT("BindPort: already bound") );
 	}
-	else Stack.Logf( TEXT("BindPort: winsock failed") );
+	else
+	{
+#ifndef PLATFORM_WII
+		Stack.Logf( TEXT("BindPort: winsock failed") );
+#endif
+	}
 	*(INT*)Result = 0;
 	unguard;
 }
@@ -165,6 +174,10 @@ UBOOL AUdpLink::Tick( FLOAT DeltaTime, enum ELevelTick TickType )
 {
 	guard(AUdpLink::Tick);
 	UBOOL Result = Super::Tick( DeltaTime, TickType );
+#ifdef PLATFORM_WII
+	if( GetSocket() <= 0 )
+		return Result;
+#endif
 	if( GetSocket() )
 	{
 		if( ReceiveMode == RMODE_Event )

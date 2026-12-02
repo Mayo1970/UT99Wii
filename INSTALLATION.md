@@ -86,6 +86,10 @@ The game writes these files to `apps/ut99wii/System/`:
 3. Select UT99Wii.
 4. Press HOME to return to the Homebrew Channel.
 
+## LAN play
+
+Set up the Wii's Internet connection in Wii Settings before hosting or joining a LAN match. Allow UDP ports 7777, 7778, and 8777 through the network firewall.
+
 ## Controls
 
 See the "Wii controls" section in [README.md](README.md#wii-controls).

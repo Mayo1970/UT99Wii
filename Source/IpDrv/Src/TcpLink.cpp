@@ -43,7 +43,7 @@ void ATcpLink::Destroy()
 
 static UBOOL SetNonBlocking( INT Socket )
 {
-	#if __GNUG__
+	#if __GNUG__ && !defined(PLATFORM_WII)
 	INT pd_flags;
 	pd_flags = fcntl( Socket, F_GETFL, 0 );
 	pd_flags |= O_NONBLOCK;
@@ -64,6 +64,10 @@ void ATcpLink::execBindPort( FFrame& Stack, RESULT_DECL )
 	P_GET_UBOOL_OPTX(bUseNextAvailable,0);
 	P_FINISH;
 	LINGER ling;
+#ifdef PLATFORM_WII
+	FString InitError;
+	GInitialized = InitSockets( InitError, 0 );
+#endif
 
 	if( GInitialized )
 	{
@@ -107,7 +111,12 @@ void ATcpLink::execBindPort( FFrame& Stack, RESULT_DECL )
 		}
 		else Stack.Logf( TEXT("BindPort: already bound") );
 	}
-	else Stack.Logf( TEXT("BindPort: winsock failed") );
+	else
+	{
+#ifndef PLATFORM_WII
+		Stack.Logf( TEXT("BindPort: winsock failed") );
+#endif
+	}
 	*(INT*)Result = 0;
 	unguardexec;
 }
@@ -330,6 +339,9 @@ ATcpLink::CheckConnectionQueue()
 	if ( !AcceptClass && RemoteSocket != INVALID_SOCKET ) {
 		debugf( NAME_Log, TEXT("Discarding redundant connection attempt.") );
 		debugf( NAME_Log, TEXT("Current socket handle is %i"), RemoteSocket);
+#ifdef PLATFORM_WII
+		closesocket( NewSocket );
+#endif
 		return;
 	}
 
@@ -342,6 +354,13 @@ ATcpLink::CheckConnectionQueue()
 			ATcpLink *Child = Cast<ATcpLink>( GetLevel()->SpawnActor( AcceptClass, NAME_None, this, Instigator, Location, Rotation ) );
 			if( !Child )
 				debugf( NAME_Log, TEXT("Could not spawn AcceptClass!") );
+#ifdef PLATFORM_WII
+			if( !Child )
+			{
+				closesocket( NewSocket );
+				return;
+			}
+#endif
 
 			Child->LinkState = STATE_Connected;
 			Child->LinkMode = LinkMode;
@@ -352,7 +371,12 @@ ATcpLink::CheckConnectionQueue()
 			Child->eventAccepted();
 		}
 		else
+		{
 			debugf( NAME_Log, TEXT("AcceptClass is not a TcpLink!") );
+#ifdef PLATFORM_WII
+			closesocket( NewSocket );
+#endif
+		}
 
 		return;
 	}
@@ -463,9 +487,16 @@ void ATcpLink::execOpen( FFrame& Stack, RESULT_DECL )
 
 	SOCKADDR_IN RemoteHost;
 	INT Error;
+#ifdef PLATFORM_WII
+	FString InitError;
+	GInitialized = InitSockets( InitError, 0 );
+#endif
 
 	if ( GInitialized && GetSocket() )
 	{
+#ifdef PLATFORM_WII
+		RemoteAddr = Addr;
+#endif
 		RemoteHost.sin_family      = AF_INET;
 		RemoteHost.sin_port		   = htons(Addr.Port);
 		RemoteHost.sin_addr.s_addr = htonl(Addr.Addr);
@@ -473,6 +504,12 @@ void ATcpLink::execOpen( FFrame& Stack, RESULT_DECL )
 		if ( Error == SOCKET_ERROR ) {
 			if ( WSAGetLastError() != WSAEWOULDBLOCK ) {
 				debugf(NAME_Log, TEXT("Open: An error occured while attempting to connect: %i"), WSAGetLastError());
+#ifdef PLATFORM_WII
+				closesocket( GetSocket() );
+				GetSocket() = INVALID_SOCKET;
+				LinkState = STATE_Initialized;
+				eventClosed();
+#endif
 				*(DWORD*) Result = 0;
 				return;
 			}
@@ -496,6 +533,31 @@ ATcpLink::CheckConnectionAttempt()
 {
 	guard(ATcpLink::CheckConnectionAttempt);
 
+#ifdef PLATFORM_WII
+	if( GetSocket() == INVALID_SOCKET )
+		return;
+	SOCKADDR_IN RemoteHost;
+	appMemzero( &RemoteHost, sizeof(RemoteHost) );
+	RemoteHost.sin_family = AF_INET;
+	RemoteHost.sin_port = htons( RemoteAddr.Port );
+	RemoteHost.sin_addr.s_addr = htonl( RemoteAddr.Addr );
+	INT Result = connect( GetSocket(), (SOCKADDR*)&RemoteHost, sizeof(RemoteHost) );
+	if( Result == 0 || WSAGetLastError() == EISCONN )
+	{
+		LinkState = STATE_Connected;
+		eventOpened();
+		return;
+	}
+	INT Error = WSAGetLastError();
+	if( Error == WSAEWOULDBLOCK || Error == EINPROGRESS || Error == EALREADY )
+		return;
+	debugf( NAME_Log, TEXT("Connection attempt failed: %s"), SocketError(Error) );
+	closesocket( GetSocket() );
+	GetSocket() = INVALID_SOCKET;
+	LinkState = STATE_Initialized;
+	eventClosed();
+	return;
+#else
 	fd_set SocketSet;
 	TIMEVAL SelectTime = {0, 0};
 	INT Error;
@@ -520,6 +582,7 @@ ATcpLink::CheckConnectionAttempt()
 	// Socket is writable, so we are connected.
 	LinkState = STATE_Connected;
 	eventOpened();
+#endif
 
 	unguard;
 }
@@ -558,6 +621,14 @@ void ATcpLink::execClose( FFrame& Stack, RESULT_DECL )
 void ATcpLink::ShutdownConnection()
 {
 	guard(ATcpLink::ShutdownConnection);
+#ifdef PLATFORM_WII
+	// IOS gives no reliable half close, so do at once what Tick does when the peer closes.
+	INT* CloseSocket = LinkState==STATE_ListenClosePending ? &RemoteSocket : &Socket;
+	closesocket( *CloseSocket );
+	*CloseSocket = INVALID_SOCKET;
+	LinkState = STATE_Initialized;
+	eventClosed();
+#else
 	if ( GInitialized && GetSocket() )
 	{
 		INT Error = 0;
@@ -581,6 +652,7 @@ void ATcpLink::ShutdownConnection()
 				debugf( NAME_Log, TEXT("Close: Tried to close an invalid socket.") );
 		}
 	}
+#endif
 	unguard;
 }
 

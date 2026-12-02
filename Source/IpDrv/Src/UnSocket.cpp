@@ -35,23 +35,47 @@ DWORD STDCALL ResolveThreadEntry( void* Arg )
 		appSprintf( Info->Error, TEXT("Network device not initialized") );
 	}
 #else
+	#ifdef PLATFORM_WII
+	in_addr HostAddr;
+	UBOOL HaveHost = 0;
+	#else
 	HOSTENT* HostEnt = NULL;
+	#endif
 	INT e = 0;
 	for( INT i=0; i<3; i++)
 	{
+#ifdef PLATFORM_WII
+		HostAddr = gethostbyname( appToAnsi(Info->HostName) );
+		HaveHost = HostAddr.s_addr!=0;
+		if( HaveHost || Info->bCancel )
+			break;
+#else
 		HostEnt = gethostbyname( appToAnsi(Info->HostName) );
 		if( HostEnt )
 			break;
+#endif
 		e = WSAGetLastError();
 		if( e == WSAHOST_NOT_FOUND || e == WSANO_DATA)
 			break;
 		appSleep(1);
 	}
 
+#ifdef PLATFORM_WII
+	if( !HaveHost )
+#else
 	if( HostEnt==NULL || HostEnt->h_addrtype!=PF_INET )
+#endif
 		appSprintf( Info->Error, TEXT("Can't find host %s (%s)"), Info->HostName, SocketError(e) );
+#ifdef PLATFORM_WII
+	else
+		Info->Addr = HostAddr;
+#else
 	else
 		Info->Addr = *(in_addr*)( *HostEnt->h_addr_list );
+#endif
+#endif
+#ifdef PLATFORM_WII
+	__sync_synchronize();
 #endif
 	Info->ThreadId = 0;
 	return 0;
@@ -61,7 +85,11 @@ DWORD STDCALL ResolveThreadEntry( void* Arg )
 	Initialization.
 ----------------------------------------------------------------------------*/
 
+#ifdef PLATFORM_WII
+UBOOL InitSockets( FString& Error, UBOOL bWait )
+#else
 UBOOL InitSockets( FString& Error )
+#endif
 {
 	guard(InitSockets);
 
@@ -99,6 +127,8 @@ UBOOL InitSockets( FString& Error )
 			Error = FString::Printf( TEXT("%s"), Error256 );
 		}
 	}
+#elif defined(PLATFORM_WII)
+	GInitialized = WiiSocketEnsureNetwork( Error, bWait );
 #elif __BSD_SOCKETS__
 	GInitialized = 1;
 #endif
@@ -187,6 +217,9 @@ TCHAR* SocketError( INT Code )
 		case EINVAL:				return TEXT("EINVAL");
 		case EMFILE:				return TEXT("EMFILE");
 		case EWOULDBLOCK:			return TEXT("EWOULDBLOCK");
+#ifdef PLATFORM_WII
+		case ENXIO:				return TEXT("ENXIO");
+#endif
 		case EINPROGRESS:			return TEXT("EINPROGRESS");
 		case EALREADY:				return TEXT("EALREADY");
 		case ENOTSOCK:				return TEXT("ENOTSOCK");
@@ -195,7 +228,6 @@ TCHAR* SocketError( INT Code )
 		case EPROTOTYPE:			return TEXT("EPROTOTYPE");
 		case ENOPROTOOPT:			return TEXT("ENOPROTOOPT");
 		case EPROTONOSUPPORT:		return TEXT("EPROTONOSUPPORT");
-// TODO(UTW-21): map the optional socket errno values omitted by libogc.
 #ifndef PLATFORM_WII
 		case ESOCKTNOSUPPORT:		return TEXT("ESOCKTNOSUPPORT");
 #endif
@@ -235,7 +267,16 @@ TCHAR* SocketError( INT Code )
 		case TRY_AGAIN:				return TEXT("TRY_AGAIN");
 		case NO_RECOVERY:			return TEXT("NO_RECOVERY");
 		case 0:						return TEXT("NO_ERROR");
+#ifdef PLATFORM_WII
+		default:
+		{
+			static TCHAR ErrorText[32];
+			appSprintf( ErrorText, TEXT("errno %i"), Code );
+			return ErrorText;
+		}
+#else
 		default:					return TEXT("Unknown");
+#endif
 	}
 #endif
 }

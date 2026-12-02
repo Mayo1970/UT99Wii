@@ -120,7 +120,7 @@ INT WiiInputScaleIRMouseDelta( FLOAT Delta, FLOAT DeadZone, FLOAT Sensitivity, F
 void WiiInputApplyIRRotation( INT BaseYaw, INT BasePitch, FLOAT NX, FLOAT NY, FLOAT YawRange, FLOAT PitchRange, UBOOL Invert, INT& AppliedYaw, INT& AppliedPitch, INT& OutYaw, INT& OutPitch );
 void WiiInputUpdate( UEngine* Engine, UWiiViewport* Viewport, UBOOL Reset );
 
-#ifdef UT99WII_INPUT_TEST
+#if defined(UT99WII_INPUT_TEST) || defined(UT99WII_NET_TEST)
 void WiiInputSetTestOverride( FWiiRawPads* Raw );
 void WiiInputTestClearEvents();
 UBOOL WiiInputTestWasSent( INT Key, EInputAction Action );

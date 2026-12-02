@@ -12,6 +12,10 @@ set(SRC_FILES
 
 )
 
+if(PLATFORM_WII)
+  list(APPEND SRC_FILES "Src/WiiSocket.cpp")
+endif()
+
 add_library(${PROJECT_NAME} ${LIB_TYPE} ${SRC_FILES})
 
 target_include_directories(${PROJECT_NAME}

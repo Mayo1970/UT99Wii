@@ -54,6 +54,9 @@ class DLL_EXPORT_CLASS UTcpipConnection : public UNetConnection
 	,	Socket			( InSocket )
 	,	RemoteAddr		( InRemoteAddr )
 	,	OpenedLocally	( InOpenedLocally )
+#ifdef PLATFORM_WII
+	,	ResolveInfo	( NULL )
+#endif
 	{
 		guard(UTcpipConnection::UTcpipConnection);
 
@@ -88,6 +91,17 @@ class DLL_EXPORT_CLASS UTcpipConnection : public UNetConnection
 
 		unguard;
 	}
+#ifdef PLATFORM_WII
+	void Destroy()
+	{
+		guard(UTcpipConnection::Destroy);
+		// The resolve thread writes into ResolveInfo, so its destructor joins the thread.
+		delete ResolveInfo;
+		ResolveInfo = NULL;
+		Super::Destroy();
+		unguard;
+	}
+#endif
 
 	// UNetConnection interface.
 	void LowLevelSend( void* Data, INT Count )
@@ -216,7 +230,46 @@ class DLL_EXPORT_CLASS UTcpNetDriver : public UNetDriver
 		guard(UTcpNetDriver::TickDispatch);
 		Super::TickDispatch( DeltaTime );
 
-#ifdef PLATFORM_DREAMCAST
+#ifdef PLATFORM_WII
+		BYTE Data[NETWORK_MAX_PACKET];
+		sockaddr_in FromAddr;
+		for( INT PacketCount=0; PacketCount<256; ++PacketCount )
+		{
+			unsigned int FromSize = sizeof(FromAddr);
+			clock(RecvCycles);
+			INT Size = recvfrom( Socket, (char*)Data, sizeof(Data), 0, (sockaddr*)&FromAddr, &FromSize );
+			unclock(RecvCycles);
+			if( Size==SOCKET_ERROR )
+			{
+				INT Err = WSAGetLastError();
+				if( Err!=WSAEWOULDBLOCK && Err!=EINPROGRESS )
+				{
+					static UBOOL FirstError=1;
+					if( FirstError )
+					{
+						debugf( TEXT("UDP recvfrom error: %i"), Err );
+						FirstError = 0;
+					}
+				}
+				break;
+			}
+			UTcpipConnection* Connection = NULL;
+			if( GetServerConnection() && IpMatches(GetServerConnection()->RemoteAddr,FromAddr) )
+				Connection = GetServerConnection();
+			for( INT i=0; i<ClientConnections.Num() && !Connection; i++ )
+				if( IpMatches( ((UTcpipConnection*)ClientConnections(i))->RemoteAddr, FromAddr ) )
+					Connection = (UTcpipConnection*)ClientConnections(i);
+			if( !Connection && Notify->NotifyAcceptingConnection()==ACCEPTC_Accept )
+			{
+				Connection = new UTcpipConnection( Socket, this, FromAddr, USOCK_Open, 0, FURL() );
+				Connection->URL.Host = IpString(FromAddr.sin_addr);
+				Notify->NotifyAcceptedConnection( Connection );
+				ClientConnections.AddItem( Connection );
+			}
+			if( Connection )
+				Connection->ReceivedRawPacket( Data, Size );
+		}
+#elif defined(PLATFORM_DREAMCAST)
 		// Dreamcast: simpler non-blocking poll
 		BYTE Data[NETWORK_MAX_PACKET];
 		sockaddr_in FromAddr;

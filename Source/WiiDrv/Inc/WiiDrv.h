@@ -26,7 +26,7 @@ WIIDRV_API void WiiDrvLatchHome();
 WIIDRV_API void WiiDrvClearLatchesForTest();
 #endif
 
-#ifdef UT99WII_INPUT_TEST
+#if defined(UT99WII_INPUT_TEST) || defined(UT99WII_NET_TEST)
 struct FWiiRawPads;
 WIIDRV_API void WiiInputSetTestOverride( FWiiRawPads* Raw );
 #endif

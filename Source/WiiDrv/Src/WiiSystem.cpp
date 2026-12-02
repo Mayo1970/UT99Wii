@@ -139,9 +139,13 @@ static UBOOL SelectRoot( const char* Candidate )
 	return 1;
 }
 
+extern void WiiSocketStartNet();
+extern void WiiSocketShutdownNet();
+
 // Also the forced exit: the engine state can be broken, so nothing is flushed here.
 static void ReturnToLoader()
 {
+	WiiSocketShutdownNet();
 	fflush( NULL );
 	WiiAudioStopDMA();
 	WiiDrvUnmount();
@@ -194,8 +198,12 @@ UBOOL WiiDrvInit( INT Argc, char** Argv )
 {
 	guard(WiiDrvInit);
 	UBOOL Result = WiiDrvInitStorage( Argc, Argv );
+	// The network starts after the USB input, the order that ioQuake3-wii runs on hardware.
 	if( Result )
+	{
 		WiiUSBInputInit();
+		WiiSocketStartNet();
+	}
 	return Result;
 	unguard;
 }

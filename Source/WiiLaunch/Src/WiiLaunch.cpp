@@ -641,7 +641,7 @@ static void RunWiiSmokeChecks( UGameEngine* Engine, INT TickCount, UClass* BotCl
 	if( GXDevice )
 	{
 		FGXTextureCacheStats TextureStats;
-		TCHAR TextureLine[256];
+		TCHAR TextureLine[512];
 		GXDevice->GetTextureCacheStats( TextureStats );
 		GXDevice->GetTextureCacheStatsLine( TextureLine );
 		printf( "UTW_GXTEX %s\n", appToAnsi(TextureLine) );

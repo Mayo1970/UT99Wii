@@ -37,6 +37,7 @@ public:
 	virtual void GetStats( TCHAR* Result );
 	virtual void ReadPixels( FColor* Pixels );
 	virtual void PrecacheTexture( FTextureInfo& Info, DWORD PolyFlags );
+	void FlushBatch();
 	void GetDrawCallCounts( INT& ComplexSurfaces, INT& GouraudPolygons, INT& Tiles ) const;
 	void GetTextureCacheStats( FGXTextureCacheStats& OutStats ) const;
 	void GetTextureCacheStatsLine( TCHAR* Result ) const;

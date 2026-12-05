@@ -6,6 +6,7 @@
 #include "GXTextureConvert.h"
 
 struct FTextureInfo;
+typedef void (*FGXTextureCacheFlushCallback)(void* Context);
 
 struct FGXTextureCacheStats
 {
@@ -20,6 +21,8 @@ struct FGXTextureCacheStats
 	DWORD GPUSyncs;
 	size_t FrameBytesTouchedPeak;
 	DWORD TLUTLoads;
+	DWORD TLUTUploads;
+	DWORD RealtimeSkips;
 };
 
 class FGXTextureCache
@@ -28,7 +31,10 @@ public:
 	FGXTextureCache();
 	UBOOL Init();
 	void Flush();
+	void SetFlushCallback( FGXTextureCacheFlushCallback Callback, void* Context );
 	void BeginDraw();
+	void BeginBatch();
+	void EndBatch();
 	void EndFrame();
 	UBOOL Bind( INT TexMap, FTextureInfo& Info, DWORD PolyFlags );
 	size_t FreeBytes() const { return Initialized ? Heap.FreeBytes() : 0; }
@@ -61,6 +67,8 @@ private:
 	FEntry* LruTail;
 	FEntry* DrawTextures[TexMapCount];
 	FEntry* DrawTLUTs[TexMapCount];
+	FEntry* BatchTextures[TexMapCount];
+	FEntry* BatchTLUTs[TexMapCount];
 	FEntry* MapTextures[TexMapCount];
 	DWORD MapTextureGenerations[TexMapCount];
 	INT MapTLUTSlots[TexMapCount];
@@ -77,6 +85,8 @@ private:
 	FGXTextureCacheStats Stats;
 	UBOOL Initialized;
 	UBOOL WarnedDefault;
+	FGXTextureCacheFlushCallback FlushCallback;
+	void* FlushContext;
 
 	FEntry* Find( QWORD Key, BYTE Kind ) const;
 	FEntry* NewEntry( QWORD Key, BYTE Kind );
@@ -95,6 +105,7 @@ private:
 	void WarnDefault( const TCHAR* Reason );
 	void UpdateByteStats();
 	void TouchFrame( FEntry* Entry );
+	void FlushPending();
 };
 
 #endif

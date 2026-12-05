@@ -1,8 +1,6 @@
 #include "GXDrv.h"
 #include "WiiVideo.h"
-#ifdef WII_PROFILE
 #include "FWiiProfile.h"
-#endif
 
 #include <gccore.h>
 #include <math.h>
@@ -56,6 +54,7 @@ namespace
 		FLOAT FX, FY, ProjZ;
 		FLOAT RProjZ, Aspect, RFX2, RFY2, FX2, FY2, ScaleX, ScaleY;
 		FPlane ColorMod;
+		INT NumColors, NumCoords;
 	} GState;
 
 	struct FGXMapping
@@ -64,8 +63,29 @@ namespace
 		UBOOL Repeats;
 	};
 
+	enum
+	{
+		GXBatchMaxVertices = 65535,
+		GXBatchMaxWords = 16384,
+		GXVertexMaxWords = 3+2+2*GXMAP_Count
+	};
+
+	struct FGXBatchVertex
+	{
+		FVector Position;
+		GXColor Color[2];
+		FLOAT Tex[GXMAP_Count][2];
+	};
+
+	static DWORD GBatchWords[GXBatchMaxWords];
+	static INT GBatchWordCount = 0, GBatchVertexCount = 0;
+	static DWORD GFanFirst[GXVertexMaxWords], GFanPrev[GXVertexMaxWords];
+	static INT GFanCount = 0, GFanStride = 0;
+	static void FlushVertexBatch();
+
 	void InvalidateState()
 	{
+		FlushVertexBatch();
 		GState.Blend = GState.Z = GState.Color = GState.Masked = GXSTATE_None;
 		GState.Program = GXPROG_None;
 		GState.SceneValid = 0;
@@ -84,6 +104,7 @@ namespace
 		DWORD Key = (Test ? 1 : 0) | (Write ? 2 : 0);
 		if( GState.Z==Key )
 			return;
+		FlushVertexBatch();
 		GState.Z = Key;
 		// GX writes Z only with the Z test enabled.
 		GX_SetZMode( Test || Write, Test ? GX_LEQUAL : GX_ALWAYS, Write ? GX_TRUE : GX_FALSE );
@@ -94,6 +115,7 @@ namespace
 		DWORD Key = Enabled ? 1 : 0;
 		if( GState.Color==Key )
 			return;
+		FlushVertexBatch();
 		GState.Color = Key;
 		GX_SetColorUpdate( Enabled ? GX_TRUE : GX_FALSE );
 	}
@@ -102,6 +124,7 @@ namespace
 	{
 		if( GState.Masked==MinAlpha )
 			return;
+		FlushVertexBatch();
 		GState.Masked = MinAlpha;
 		GX_SetAlphaCompare( MinAlpha ? GX_GEQUAL : GX_ALWAYS, MinAlpha, GX_AOP_AND, GX_ALWAYS, 0 );
 		GX_SetZCompLoc( MinAlpha ? GX_FALSE : GX_TRUE );
@@ -120,6 +143,7 @@ namespace
 			: PolyFlags & PF_Highlighted;
 		if( GState.Blend!=Blend )
 		{
+			FlushVertexBatch();
 			GState.Blend = Blend;
 			if( Blend==PF_Translucent )
 				GX_SetBlendMode( GX_BM_BLEND, GX_BL_ONE, GX_BL_INVSRCCLR, GX_LO_CLEAR );
@@ -161,6 +185,7 @@ namespace
 	{
 		if( GState.Program==Program )
 			return;
+		FlushVertexBatch();
 		GState.Program = Program;
 		INT NumColors = 1, NumCoords = 1, NumStages = 1;
 		switch( Program )
@@ -225,10 +250,13 @@ namespace
 		}
 		GX_SetNumTevStages( NumStages );
 		SetVertexFormat( NumColors, NumCoords );
+		GState.NumColors = NumColors;
+		GState.NumCoords = NumCoords;
 	}
 
 	void SetFixedState()
 	{
+		FlushVertexBatch();
 		GX_SetCullMode( GX_CULL_NONE );
 		GX_SetAlphaUpdate( GX_FALSE );
 		GX_SetNumIndStages( 0 );
@@ -255,6 +283,7 @@ namespace
 		if( GState.SceneValid && GState.X==Frame->X && GState.Y==Frame->Y && GState.XB==Frame->XB && GState.YB==Frame->YB
 		&&	GState.FX==Frame->FX && GState.FY==Frame->FY && GState.ProjZ==Frame->Proj.Z )
 			return GState.SceneVisible;
+		FlushVertexBatch();
 		GState.SceneValid = 1;
 		GState.SceneVisible = 0;
 		GState.X = Frame->X;
@@ -318,11 +347,6 @@ namespace
 		return floorf( Min );
 	}
 
-	void SendPosition( const FVector& P )
-	{
-		GX_Position3f32( P.X, P.Y, P.Z );
-	}
-
 	void SendTilePosition( FLOAT X, FLOAT Y, FLOAT Z )
 	{
 		GX_Position3f32( GState.RFX2*Z*(X-GState.FX2), GState.RFY2*Z*(Y-GState.FY2), Z );
@@ -331,6 +355,79 @@ namespace
 	void SendColor( const FPlane& C )
 	{
 		GX_Color4u8( ToByte(C.X), ToByte(C.Y), ToByte(C.Z), ToByte(C.W) );
+	}
+
+	void SetBatchColor( FGXBatchVertex& Vertex, INT Index, FLOAT R, FLOAT G, FLOAT B, FLOAT A )
+	{
+		Vertex.Color[Index].r = ToByte( R );
+		Vertex.Color[Index].g = ToByte( G );
+		Vertex.Color[Index].b = ToByte( B );
+		Vertex.Color[Index].a = ToByte( A );
+	}
+
+	inline DWORD FloatBits( FLOAT Value )
+	{
+		union { FLOAT F; DWORD D; } Bits;
+		Bits.F = Value;
+		return Bits.D;
+	}
+
+	// Packs a vertex as the FIFO words of the current vertex format (big-endian: RGBA8 is one word).
+	void PackVertex( const FGXBatchVertex& Vertex, DWORD* Out )
+	{
+		*Out++ = FloatBits( Vertex.Position.X );
+		*Out++ = FloatBits( Vertex.Position.Y );
+		*Out++ = FloatBits( Vertex.Position.Z );
+		for( INT i=0; i<GState.NumColors; ++i )
+		{
+			const GXColor& C = Vertex.Color[i];
+			*Out++ = ((DWORD)C.r<<24) | ((DWORD)C.g<<16) | ((DWORD)C.b<<8) | C.a;
+		}
+		for( INT i=0; i<GState.NumCoords; ++i )
+		{
+			*Out++ = FloatBits( Vertex.Tex[i][0] );
+			*Out++ = FloatBits( Vertex.Tex[i][1] );
+		}
+	}
+
+	void FlushVertexBatch()
+	{
+		if( !GBatchVertexCount )
+			return;
+		GX_Begin( GX_TRIANGLES, GX_VTXFMT0, GBatchVertexCount );
+		WII_PROFILE_GX_PRIMITIVE( GBatchVertexCount );
+		for( INT i=0; i<GBatchWordCount; ++i )
+			wgPipe->U32 = GBatchWords[i];
+		GX_End();
+		GBatchVertexCount = GBatchWordCount = 0;
+	}
+
+	void BeginFan()
+	{
+		GFanCount = 0;
+		GFanStride = 3+GState.NumColors+2*GState.NumCoords;
+	}
+
+	// Fans become triangle lists so that many polygons share one GX_Begin; each point is packed once.
+	void AddFanVertex( const FGXBatchVertex& Vertex )
+	{
+		DWORD Current[GXVertexMaxWords];
+		PackVertex( Vertex, GFanCount==0 ? GFanFirst : GFanCount==1 ? GFanPrev : Current );
+		if( GFanCount++<2 )
+			return;
+		INT Stride = GFanStride;
+		if( GBatchWordCount+3*Stride>GXBatchMaxWords || GBatchVertexCount+3>GXBatchMaxVertices )
+			FlushVertexBatch();
+		// Plain loops: a libc memcpy call costs more than these few words.
+		DWORD* Out = GBatchWords+GBatchWordCount;
+		for( INT i=0; i<Stride; ++i )
+		{
+			Out[i] = GFanFirst[i];
+			Out[Stride+i] = GFanPrev[i];
+			Out[2*Stride+i] = GFanPrev[i] = Current[i];
+		}
+		GBatchWordCount += 3*Stride;
+		GBatchVertexCount += 3;
 	}
 
 	INT ClipToDetailRange( const FSavedPoly* Poly, FVector* Out )
@@ -353,6 +450,7 @@ namespace
 	// Clears the safe area to the far plane with a quad: GX has no clear outside the EFB copy.
 	void DrawClear( const FPlane& Color, UBOOL ClearColor )
 	{
+		FlushVertexBatch();
 		INT SafeX, SafeY, SafeWidth, SafeHeight;
 		WiiVideoGetSafeAreaRect( &SafeX, &SafeY, &SafeWidth, &SafeHeight );
 		Mtx44 Projection;
@@ -370,6 +468,7 @@ namespace
 		SetZMode( 0, 1 );
 		SetProgram( GXPROG_Raster );
 		GX_Begin( GX_QUADS, GX_VTXFMT0, 4 );
+		WII_PROFILE_GX_PRIMITIVE( 4 );
 		for( INT i=0; i<4; ++i )
 		{
 			GX_Position3f32( i==1 || i==2 ? 1.f : 0.f, i>=2 ? 1.f : 0.f, -0.5f );
@@ -379,7 +478,7 @@ namespace
 		InvalidateState();
 	}
 
-	void DrawDetail( FSurfaceInfo& Surface, FSurfaceFacet& Facet, const FGXMapping& BaseMap, FLOAT UDot, FLOAT VDot )
+	void DrawDetail( FGXTextureCache& TextureCache, FSurfaceInfo& Surface, FSurfaceFacet& Facet, const FGXMapping& BaseMap, FLOAT UDot, FLOAT VDot )
 	{
 		UBOOL Masked = (Surface.PolyFlags & PF_Masked)!=0;
 		FGXMapping Maps[2];
@@ -403,6 +502,7 @@ namespace
 				Started = 1;
 				SetBlend( PF_Modulated | (Surface.PolyFlags & PF_Masked) );
 				SetProgram( Masked ? GXPROG_DetailMasked : GXPROG_Detail );
+				TextureCache.BeginBatch();
 			}
 			FLOAT UV[GXDetailMaxPoints][2][2];
 			FLOAT Base[2][2] = { {3.e38f,3.e38f}, {3.e38f,3.e38f} };
@@ -422,19 +522,25 @@ namespace
 				Base[j][0] = RepeatBase( Base[j][0] );
 				Base[j][1] = RepeatBase( Base[j][1] );
 			}
-			GX_Begin( GX_TRIANGLEFAN, GX_VTXFMT0, NumPts );
+			BeginFan();
 			for( INT i=0; i<NumPts; ++i )
 			{
+				FGXBatchVertex Vertex;
 				FLOAT Z = Max( Pts[i].Z, 0.01f );
 				BYTE Alpha = (BYTE)Clamp<INT>( appRound(100.f*(GXDetailNearZ/Z-1.f)), 0, 255 );
 				// A scale toward the eye biases Z and keeps the screen position.
-				SendPosition( Pts[i]*0.9995f );
-				GX_Color4u8( 255, 255, 255, Alpha );
+				Vertex.Position = Pts[i]*0.9995f;
+				Vertex.Color[0].r = Vertex.Color[0].g = Vertex.Color[0].b = 255;
+				Vertex.Color[0].a = Alpha;
 				for( INT j=0; j<NumMaps; ++j )
-					GX_TexCoord2f32( UV[i][j][0]-Base[j][0], UV[i][j][1]-Base[j][1] );
+				{
+					Vertex.Tex[j][0] = UV[i][j][0]-Base[j][0];
+					Vertex.Tex[j][1] = UV[i][j][1]-Base[j][1];
+				}
+				AddFanVertex( Vertex );
 			}
-			GX_End();
 		}
+		FlushVertexBatch();
 	}
 
 	void YuvToBgra( INT Y, INT Cb, INT Cr, FColor& Out )
@@ -455,10 +561,11 @@ static DWORD GPrecacheCycles;
 void UGXRenderDevice::Lock( FPlane FlashScale, FPlane FlashFog, FPlane ScreenClear, DWORD RenderLockFlags, BYTE* HitData, INT* HitSize )
 {
 	guard(UGXRenderDevice::Lock);
+	FlushBatch();
 #ifdef WII_PROFILE
 	if( GPrecacheCalls )
 	{
-		TCHAR Line[256];
+		TCHAR Line[512];
 		TextureCache.GetStatsLine( Line );
 		debugf( TEXT("PROFPRECACHE calls=%i skipped=%i ms=%.1f free=%u %s"), GPrecacheCalls, GPrecacheSkipped,
 			GPrecacheCycles*GSecondsPerCycle*1000.0, (unsigned)TextureCache.FreeBytes(), Line );
@@ -491,6 +598,7 @@ void UGXRenderDevice::Lock( FPlane FlashScale, FPlane FlashFog, FPlane ScreenCle
 void UGXRenderDevice::Unlock( UBOOL Blit )
 {
 	guard(UGXRenderDevice::Unlock);
+	FlushBatch();
 	Locked = 0;
 	PendingPresent = Blit;
 	NeedsClear = !Blit;
@@ -505,12 +613,19 @@ void UGXRenderDevice::SetSceneNode( FSceneNode* Frame )
 	unguard;
 }
 
+void UGXRenderDevice::FlushBatch()
+{
+	FlushVertexBatch();
+	TextureCache.EndBatch();
+}
+
 void UGXRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surface, FSurfaceFacet& Facet )
 {
 	guard(UGXRenderDevice::DrawComplexSurface);
 #ifdef WII_PROFILE
 	WII_PROFILE_DRAW_SCOPE;
 #endif
+	FlushBatch();
 	++ComplexSurfaceCalls;
 	if( !Surface.Texture || !SetScene(Frame) )
 		return;
@@ -550,6 +665,7 @@ void UGXRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surfa
 
 	SetBlend( Surface.PolyFlags );
 	SetProgram( Program );
+	TextureCache.BeginBatch();
 	for( FSavedPoly* Poly=Facet.Polys; Poly; Poly=Poly->Next )
 	{
 		INT NumPts = Poly->NumPts;
@@ -567,19 +683,25 @@ void UGXRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surfa
 			Base[j][0] = Maps[j].Repeats ? RepeatBase((MinU-Maps[j].UPan)*Maps[j].UMult) : 0.f;
 			Base[j][1] = Maps[j].Repeats ? RepeatBase((MinV-Maps[j].VPan)*Maps[j].VMult) : 0.f;
 		}
-		GX_Begin( GX_TRIANGLEFAN, GX_VTXFMT0, NumPts );
+		BeginFan();
 		for( INT i=0; i<NumPts; ++i )
 		{
+			FGXBatchVertex Vertex;
 			const FVector& P = Poly->Pts[i]->Point;
 			FLOAT U = Facet.MapCoords.XAxis | P, V = Facet.MapCoords.YAxis | P;
-			SendPosition( P );
+			Vertex.Position = P;
 			for( INT j=0; j<NumMaps; ++j )
-				GX_TexCoord2f32( (U-Maps[j].UPan)*Maps[j].UMult-Base[j][0], (V-Maps[j].VPan)*Maps[j].VMult-Base[j][1] );
+			{
+				Vertex.Tex[j][0] = (U-Maps[j].UPan)*Maps[j].UMult-Base[j][0];
+				Vertex.Tex[j][1] = (V-Maps[j].VPan)*Maps[j].VMult-Base[j][1];
+			}
+			AddFanVertex( Vertex );
 		}
-		GX_End();
 	}
+	FlushVertexBatch();
 	if( Detail )
-		DrawDetail( Surface, Facet, Maps[0], UDot, VDot );
+		DrawDetail( TextureCache, Surface, Facet, Maps[0], UDot, VDot );
+	FlushBatch();
 	unguard;
 }
 
@@ -599,6 +721,7 @@ void UGXRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info,
 	TextureCache.Bind( GXMAP_Base, Info, PolyFlags & (PF_Masked|PF_NoSmooth) );
 	SetBlend( PolyFlags );
 	SetProgram( Modulated ? GXPROG_Texture : Fog ? GXPROG_GouraudFog : GXPROG_TextureLight );
+	TextureCache.BeginBatch();
 
 	FLOAT UMult = 1.f/(Info.UScale*Info.USize), VMult = 1.f/(Info.VScale*Info.VSize);
 	FLOAT MinU = Pts[0]->U, MinV = Pts[0]->V;
@@ -608,22 +731,24 @@ void UGXRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info,
 		MinV = Min( MinV, Pts[i]->V );
 	}
 	FLOAT BaseU = RepeatBase(MinU*UMult), BaseV = RepeatBase(MinV*VMult);
-	GX_Begin( GX_TRIANGLEFAN, GX_VTXFMT0, NumPts );
+	BeginFan();
 	for( INT i=0; i<NumPts; ++i )
 	{
+		FGXBatchVertex Vertex;
 		const FTransTexture* P = Pts[i];
-		SendPosition( P->Point );
+		Vertex.Position = P->Point;
 		if( Fog )
 		{
 			FLOAT Visible = 1.f-Clamp( P->Fog.W, 0.f, 1.f );
-			GX_Color4u8( ToByte(P->Light.X*Visible), ToByte(P->Light.Y*Visible), ToByte(P->Light.Z*Visible), 255 );
-			SendColor( P->Fog );
+			SetBatchColor( Vertex, 0, P->Light.X*Visible, P->Light.Y*Visible, P->Light.Z*Visible, 1.f );
+			SetBatchColor( Vertex, 1, P->Fog.X, P->Fog.Y, P->Fog.Z, P->Fog.W );
 		}
 		else if( !Modulated )
-			GX_Color4u8( ToByte(P->Light.X), ToByte(P->Light.Y), ToByte(P->Light.Z), 255 );
-		GX_TexCoord2f32( P->U*UMult-BaseU, P->V*VMult-BaseV );
+			SetBatchColor( Vertex, 0, P->Light.X, P->Light.Y, P->Light.Z, 1.f );
+		Vertex.Tex[0][0] = P->U*UMult-BaseU;
+		Vertex.Tex[0][1] = P->V*VMult-BaseV;
+		AddFanVertex( Vertex );
 	}
-	GX_End();
 	unguard;
 }
 
@@ -656,22 +781,27 @@ void UGXRenderDevice::DrawTile( FSceneNode* Frame, FTextureInfo& Info, FLOAT X, 
 	// Screen tiles share the near plane, where interpolated Z is not exact enough to order them.
 	SetBlend( PolyFlags, MaskAlpha, Z>GXTileMinZ );
 	SetProgram( Modulated ? GXPROG_Texture : GXPROG_TextureLight );
+	TextureCache.BeginBatch();
 
 	FLOAT UMult = 1.f/(Info.UScale*Info.USize), VMult = 1.f/(Info.VScale*Info.VSize);
 	FLOAT U1 = U*UMult, V1 = V*VMult, U2 = (U+UL)*UMult, V2 = (V+VL)*VMult;
 	FLOAT BaseU = RepeatBase(Min(U1,U2)), BaseV = RepeatBase(Min(V1,V2));
 	Z = Max( Z, GXTileMinZ );
 	Color.W = 1.f;
-	GX_Begin( GX_QUADS, GX_VTXFMT0, 4 );
+	FGXBatchVertex Vertex;
+	if( !Modulated )
+		SetBatchColor( Vertex, 0, Color.X, Color.Y, Color.Z, Color.W );
+	BeginFan();
 	for( INT i=0; i<4; ++i )
 	{
 		UBOOL Right = i==1 || i==2, Bottom = i>=2;
-		SendTilePosition( Right ? X+XL : X, Bottom ? Y+YL : Y, Z );
-		if( !Modulated )
-			SendColor( Color );
-		GX_TexCoord2f32( (Right ? U2 : U1)-BaseU, (Bottom ? V2 : V1)-BaseV );
+		FLOAT TileX = Right ? X+XL : X;
+		FLOAT TileY = Bottom ? Y+YL : Y;
+		Vertex.Position = FVector( GState.RFX2*Z*(TileX-GState.FX2), GState.RFY2*Z*(TileY-GState.FY2), Z );
+		Vertex.Tex[0][0] = (Right ? U2 : U1)-BaseU;
+		Vertex.Tex[0][1] = (Bottom ? V2 : V1)-BaseV;
+		AddFanVertex( Vertex );
 	}
-	GX_End();
 	unguard;
 }
 
@@ -681,6 +811,7 @@ void UGXRenderDevice::Draw2DLine( FSceneNode* Frame, FPlane Color, DWORD LineFla
 #ifdef WII_PROFILE
 	WII_PROFILE_DRAW_SCOPE;
 #endif
+	FlushBatch();
 	if( !SetScene(Frame) )
 		return;
 	SetBlend( 0 );
@@ -688,6 +819,7 @@ void UGXRenderDevice::Draw2DLine( FSceneNode* Frame, FPlane Color, DWORD LineFla
 	SetProgram( GXPROG_Raster );
 	Color.W = 1.f;
 	GX_Begin( GX_LINES, GX_VTXFMT0, 2 );
+	WII_PROFILE_GX_PRIMITIVE( 2 );
 	SendTilePosition( P1.X, P1.Y, Max(P1.Z,GXTileMinZ) );
 	SendColor( Color );
 	SendTilePosition( P2.X, P2.Y, Max(P2.Z,GXTileMinZ) );
@@ -702,6 +834,7 @@ void UGXRenderDevice::Draw2DPoint( FSceneNode* Frame, FPlane Color, DWORD LineFl
 #ifdef WII_PROFILE
 	WII_PROFILE_DRAW_SCOPE;
 #endif
+	FlushBatch();
 	if( !SetScene(Frame) )
 		return;
 	SetBlend( 0 );
@@ -710,6 +843,7 @@ void UGXRenderDevice::Draw2DPoint( FSceneNode* Frame, FPlane Color, DWORD LineFl
 	Color.W = 1.f;
 	Z = Max( Z, GXTileMinZ );
 	GX_Begin( GX_QUADS, GX_VTXFMT0, 4 );
+	WII_PROFILE_GX_PRIMITIVE( 4 );
 	for( INT i=0; i<4; ++i )
 	{
 		SendTilePosition( i==1 || i==2 ? X2 : X1, i>=2 ? Y2 : Y1, Z );
@@ -725,6 +859,7 @@ void UGXRenderDevice::EndFlash()
 #ifdef WII_PROFILE
 	WII_PROFILE_DRAW_SCOPE;
 #endif
+	FlushBatch();
 	// The last frame can be gone from memory here, so only its cached values are used.
 	if( GState.ColorMod==FPlane(0.f,0.f,0.f,0.f) || !GState.SceneValid || !GState.SceneVisible )
 		return;
@@ -732,6 +867,7 @@ void UGXRenderDevice::EndFlash()
 	SetZMode( 0, 0 );
 	SetProgram( GXPROG_Raster );
 	GX_Begin( GX_QUADS, GX_VTXFMT0, 4 );
+	WII_PROFILE_GX_PRIMITIVE( 4 );
 	for( INT i=0; i<4; ++i )
 	{
 		SendTilePosition( i==1 || i==2 ? GState.FX : 0.f, i>=2 ? GState.FY : 0.f, GXTileMinZ );
@@ -747,6 +883,7 @@ void UGXRenderDevice::ClearZ( FSceneNode* Frame )
 #ifdef WII_PROFILE
 	WII_PROFILE_DRAW_SCOPE;
 #endif
+	FlushBatch();
 	DrawClear( FPlane(0.f,0.f,0.f,1.f), 0 );
 	unguard;
 }
@@ -754,6 +891,7 @@ void UGXRenderDevice::ClearZ( FSceneNode* Frame )
 void UGXRenderDevice::ReadPixels( FColor* Pixels )
 {
 	guard(UGXRenderDevice::ReadPixels);
+	FlushBatch();
 	if( !Pixels )
 		return;
 	INT SafeX, SafeY, SafeWidth, SafeHeight;

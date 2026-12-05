@@ -611,7 +611,7 @@ UBOOL RunWiiTextureTest()
 		TestUnsupported( Cache );
 		TestLRU( Cache );
 		TestRealTextures( Cache );
-		TCHAR Line[256];
+		TCHAR Line[512];
 		Cache.GetStatsLine( Line );
 		printf( "UTW_GXTEX %s\n", appToAnsi(Line) );
 		Cache.Flush();

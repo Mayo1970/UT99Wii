@@ -234,6 +234,8 @@ void URender::Precache( UViewport* Viewport )
 		for( INT i=0; i<ItM->Textures.Num(); i++ )
 			WiiPrecacheTexture( Viewport, ItM->Textures(i) );
 #endif
+	// The Wii preload set above covers play; scanning all loaded textures also fills the 12 MB cache with unused assets.
+#ifndef PLATFORM_WII
 	for( TObjectIterator<UTexture> It; It; ++It )
 	{
 		if( !It->bParametric )
@@ -246,6 +248,7 @@ void URender::Precache( UViewport* Viewport )
 			unguardf((TEXT("(%s)"),It->GetPathName()));
 		}
 	}
+#endif
 #ifdef PLATFORM_WII
 	// Lazy mesh data read from SD on first draw stalls a frame for up to 190 ms (player meshes).
 	{

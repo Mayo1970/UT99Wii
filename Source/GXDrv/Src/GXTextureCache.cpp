@@ -1,7 +1,5 @@
 #include "GXTextureCache.h"
-#ifdef WII_PROFILE
 #include "FWiiProfile.h"
-#endif
 
 #include "FMallocWii.h"
 #include <gccore.h>
@@ -34,6 +32,39 @@ namespace
 			Hash = (Hash ^ Data[i]) * 16777619u;
 		Hash ^= (DWORD)Count;
 		return Hash;
+	}
+
+	// Light maps of dynamic lights and fire textures are marked changed every frame, also when the texels are the same.
+	static UBOOL GXTextureContentHash( const FTextureInfo& Info, DWORD& Hash )
+	{
+		if( Info.NumMips!=1 || !Info.Mips[0] || !Info.Mips[0]->DataPtr || !(Info.Format==TEXF_RGBA7 || (Info.bParametric && Info.Format==TEXF_P8)) )
+			return 0;
+		const BYTE* Data = Info.Mips[0]->DataPtr;
+		if( (uintptr_t)Data & 3 )
+			return 0;
+		DWORD H = 2166136261u;
+		if( Info.Format==TEXF_RGBA7 )
+		{
+			// Only the texels inside the clamp are converted, the rest of each row is undefined.
+			INT UClamp = Clamp<INT>( Info.UClamp>0 ? Info.UClamp : Info.USize, 1, Info.USize );
+			INT VClamp = Clamp<INT>( Info.VClamp>0 ? Info.VClamp : Info.VSize, 1, Info.VSize );
+			for( INT Y=0; Y<VClamp; ++Y )
+			{
+				const DWORD* Row = (const DWORD*)Data + Y*Info.USize;
+				for( INT X=0; X<UClamp; ++X )
+					H = (H ^ Row[X]) * 16777619u;
+			}
+			H ^= (DWORD)(UClamp<<16 | VClamp);
+		}
+		else
+		{
+			const DWORD* Words = (const DWORD*)Data;
+			INT Count = Info.USize*Info.VSize/4;
+			for( INT i=0; i<Count; ++i )
+				H = (H ^ Words[i]) * 16777619u;
+		}
+		Hash = H;
+		return 1;
 	}
 
 	static INT GXTextureMipDimension( INT Value, INT Level )
@@ -95,6 +126,8 @@ struct FGXTextureCache::FEntry
 	DWORD Generation;
 	DWORD PaletteHash;
 	QWORD LastFrameTouched;
+	DWORD ContentHash;
+	UBOOL HasContentHash;
 	UBOOL InUse;
 };
 
@@ -116,12 +149,16 @@ FGXTextureCache::FGXTextureCache()
 , FrameBytesTouched(0)
 , Initialized(0)
 , WarnedDefault(0)
+, FlushCallback(NULL)
+, FlushContext(NULL)
 {
 	appMemzero( &Stats, sizeof(Stats) );
 	for( INT i=0; i<TexMapCount; ++i )
 	{
 		DrawTextures[i] = NULL;
 		DrawTLUTs[i] = NULL;
+		BatchTextures[i] = NULL;
+		BatchTLUTs[i] = NULL;
 		MapTextures[i] = NULL;
 		MapTextureGenerations[i] = 0;
 		MapTLUTSlots[i] = -1;
@@ -191,6 +228,7 @@ UBOOL FGXTextureCache::Init()
 	for( INT i=0; i<TexMapCount; ++i )
 	{
 		DrawTextures[i] = DrawTLUTs[i] = MapTextures[i] = NULL;
+		BatchTextures[i] = BatchTLUTs[i] = NULL;
 		MapTextureGenerations[i] = 0;
 		MapTLUTSlots[i] = -1;
 		MapTLUTGenerations[i] = 0;
@@ -207,6 +245,18 @@ UBOOL FGXTextureCache::Init()
 	GXInitializeDefaultTexture();
 	return 1;
 	unguard;
+}
+
+void FGXTextureCache::SetFlushCallback( FGXTextureCacheFlushCallback Callback, void* Context )
+{
+	FlushCallback = Callback;
+	FlushContext = Context;
+}
+
+void FGXTextureCache::FlushPending()
+{
+	if( FlushCallback )
+		FlushCallback( FlushContext );
 }
 
 void FGXTextureCache::ResetEntries()
@@ -274,7 +324,7 @@ FGXTextureCache::FEntry* FGXTextureCache::NewEntry( QWORD Key, BYTE Kind )
 UBOOL FGXTextureCache::IsDrawBound( FEntry* Entry ) const
 {
 	for( INT i=0; i<TexMapCount; ++i )
-		if( DrawTextures[i]==Entry || DrawTLUTs[i]==Entry )
+		if( DrawTextures[i]==Entry || DrawTLUTs[i]==Entry || BatchTextures[i]==Entry || BatchTLUTs[i]==Entry )
 			return 1;
 	return 0;
 }
@@ -283,6 +333,7 @@ void FGXTextureCache::SyncForWrite( FEntry* Entry )
 {
 	if( Entry && Entry->LastUseSerial>CompletedSerial )
 	{
+		FlushPending();
 #ifdef WII_PROFILE
 		WII_PROFILE_TIMER_START(ProfileGPUWaitStart);
 #endif
@@ -300,6 +351,7 @@ void FGXTextureCache::FreeData( FEntry* Entry )
 {
 	if( Entry && Entry->RawData )
 	{
+		FlushPending();
 		SyncForWrite( Entry );
 		Heap.Free( Entry->RawData );
 		Entry->RawData = NULL;
@@ -359,8 +411,10 @@ UBOOL FGXTextureCache::EvictOne( FEntry* Except )
 	for( FEntry* Entry=LruTail; Entry; Entry=Entry->LruPrev )
 		if( Entry!=Except && !IsDrawBound(Entry) )
 		{
+			FlushPending();
 			Remove( Entry );
 			++Stats.Evictions;
+			WII_PROFILE_GX_EVICTION();
 			return 1;
 		}
 	return 0;
@@ -407,11 +461,13 @@ void FGXTextureCache::WarnDefault( const TCHAR* Reason )
 
 void FGXTextureCache::BindDefault( INT TexMap )
 {
+	FlushPending();
 	GXInitializeDefaultTexture();
 	GXTexObj Object;
 	GX_InitTexObj( &Object, GXDefaultTexture, 1, 1, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE );
 	GX_InitTexObjLOD( &Object, GX_NEAR, GX_NEAR, 0.f, 0.f, 0.f, GX_FALSE, GX_FALSE, GX_ANISO_1 );
 	GX_LoadTexObj( &Object, GX_TEXMAP0+TexMap );
+	WII_PROFILE_GX_TEXOBJ();
 	MapTextures[TexMap] = NULL;
 	MapTextureGenerations[TexMap] = 0;
 	MapTLUTSlots[TexMap] = -1;
@@ -423,6 +479,7 @@ void FGXTextureCache::BindDefault( INT TexMap )
 void FGXTextureCache::Flush()
 {
 	guard(FGXTextureCache::Flush);
+	FlushPending();
 	if( Initialized )
 	{
 #ifdef WII_PROFILE
@@ -452,6 +509,7 @@ void FGXTextureCache::Flush()
 	for( INT i=0; i<TexMapCount; ++i )
 	{
 		MapTextures[i] = DrawTextures[i] = DrawTLUTs[i] = NULL;
+		BatchTextures[i] = BatchTLUTs[i] = NULL;
 		MapTextureGenerations[i] = MapTLUTGenerations[i] = MapFilterFlags[i] = 0;
 		MapTLUTSlots[i] = -1;
 	}
@@ -468,6 +526,21 @@ void FGXTextureCache::BeginDraw()
 		DrawTextures[i] = DrawTLUTs[i] = NULL;
 }
 
+void FGXTextureCache::BeginBatch()
+{
+	for( INT i=0; i<TexMapCount; ++i )
+	{
+		BatchTextures[i] = DrawTextures[i];
+		BatchTLUTs[i] = DrawTLUTs[i];
+	}
+}
+
+void FGXTextureCache::EndBatch()
+{
+	for( INT i=0; i<TexMapCount; ++i )
+		BatchTextures[i] = BatchTLUTs[i] = NULL;
+}
+
 void FGXTextureCache::EndFrame()
 {
 	CompletedSerial = CurrentSerial;
@@ -482,6 +555,7 @@ void FGXTextureCache::EndFrame()
 
 UBOOL FGXTextureCache::UploadTexture( FEntry* Entry, FTextureInfo& Info, EGXTextureFormat Format, UBOOL FogMap )
 {
+	FlushPending();
 #ifdef WII_PROFILE
 	WII_PROFILE_TEX_UPLOAD_SCOPE;
 #endif
@@ -639,11 +713,15 @@ FGXTextureCache::FEntry* FGXTextureCache::GetTLUT( FTextureInfo& Info, UBOOL Mas
 	DWORD PaletteHash = GXTexturePaletteHash( (const BYTE*)Info.Palette, PaletteCount );
 	UBOOL Changed = !Entry || !Entry->Data || Entry->PaletteHash!=PaletteHash;
 	if( !Entry )
+	{
+		FlushPending();
 		Entry = NewEntry( Info.PaletteCacheID, Kind );
+	}
 	if( !Entry )
 		return NULL;
 	if( Changed )
 	{
+		FlushPending();
 		if( !Entry->Data )
 		{
 			void* Raw = NULL;
@@ -669,6 +747,7 @@ FGXTextureCache::FEntry* FGXTextureCache::GetTLUT( FTextureInfo& Info, UBOOL Mas
 		WiiProfileTexUploadScope.Commit( (uint32_t)Entry->DataBytes );
 #endif
 		Entry->PaletteHash = PaletteHash;
+		++Stats.TLUTUploads;
 		Entry->TlutFormat = Masked ? GX_TL_RGB5A3 : GX_TL_RGB565;
 		Entry->Generation = GXTextureGeneration( NextGeneration );
 		Entry->Width = 256;
@@ -720,7 +799,9 @@ UBOOL FGXTextureCache::LoadTLUT( FEntry* Entry, INT TexMap, INT& Slot, DWORD& Ge
 		return 0;
 	GXTlutObj Tlut;
 	GX_InitTlutObj( &Tlut, Entry->Data, Entry->TlutFormat, 256 );
+	FlushPending();
 	GX_LoadTlut( &Tlut, GX_TLUT0+Chosen );
+	WII_PROFILE_GX_TLUT();
 	++Stats.TLUTLoads;
 	TLUTSlots[Chosen].Entry = Entry;
 	TLUTSlots[Chosen].Key = Entry->Key;
@@ -740,6 +821,39 @@ UBOOL FGXTextureCache::Bind( INT TexMap, FTextureInfo& Info, DWORD PolyFlags )
 	guard(FGXTextureCache::Bind);
 	if( !Initialized || TexMap<0 || TexMap>=TexMapCount )
 		return 0;
+	// Same texture as the last bind of this map (a mesh or HUD run): skip the lookups.
+	FEntry* Last = MapTextures[TexMap];
+	if( Last && !Info.bRealtimeChanged && Last->InUse && Last->Data && Last->Kind==GXENTRY_Texture && Last->Key==Info.CacheID
+	&&	MapTextureGenerations[TexMap]==Last->Generation && MapFilterFlags[TexMap]==(PolyFlags & PF_NoSmooth)
+	&&	Last->Width==Info.USize && Last->Height==Info.VSize && Last->SourceMips==Info.NumMips && Last->SourceFormat==(BYTE)Info.Format )
+	{
+		INT Slot = MapTLUTSlots[TexMap];
+		FEntry* Tlut = NULL;
+		UBOOL Valid = Info.Format!=TEXF_P8 && Slot<0;
+		if( Info.Format==TEXF_P8 && Info.Palette && Slot>=0 && Slot<TlutSlotCount )
+		{
+			Tlut = TLUTSlots[Slot].Entry;
+			Valid = Tlut && Tlut->InUse && Tlut->Data && Tlut->Key==Info.PaletteCacheID
+				&& Tlut->Kind==((PolyFlags & PF_Masked) ? GXENTRY_TLUTMasked : GXENTRY_TLUTOpaque)
+				&& TLUTSlots[Slot].Generation==MapTLUTGenerations[TexMap] && Tlut->Generation==TLUTSlots[Slot].Generation;
+		}
+		if( Valid )
+		{
+			DrawTextures[TexMap] = Last;
+			DrawTLUTs[TexMap] = Tlut;
+			Last->LastUseSerial = CurrentSerial;
+			TouchFrame( Last );
+			Touch( Last );
+			if( Tlut )
+			{
+				TLUTSlots[Slot].LastUse = ++TlutClock;
+				Tlut->LastUseSerial = CurrentSerial;
+				TouchFrame( Tlut );
+				Touch( Tlut );
+			}
+			return 1;
+		}
+	}
 	EGXTextureFormat PackedFormat;
 	if( Info.Format==TEXF_P8 )
 		PackedFormat = GXTF_CI8;
@@ -764,15 +878,28 @@ UBOOL FGXTextureCache::Bind( INT TexMap, FTextureInfo& Info, DWORD PolyFlags )
 	UBOOL Changed = !Entry || !Entry->Data || Entry->Width!=Width || Entry->Height!=Height ||
 		Entry->SourceMips!=Info.NumMips || Entry->SourceFormat!=(BYTE)Info.Format || RealtimeChanged;
 	if( !Entry )
+	{
+		FlushPending();
 		Entry = NewEntry( Info.CacheID, GXENTRY_Texture );
+	}
 	if( !Entry )
 	{
 		WarnDefault( TEXT("entry table is full") );
 		BindDefault( TexMap );
 		return 0;
 	}
+	DWORD ContentHash = 0;
+	UBOOL HasContentHash = RealtimeChanged && GXTextureContentHash( Info, ContentHash );
+	if( Changed && HasContentHash && Entry->HasContentHash && Entry->ContentHash==ContentHash && Entry->Data
+	&&	Entry->Width==Width && Entry->Height==Height && Entry->SourceMips==Info.NumMips && Entry->SourceFormat==(BYTE)Info.Format )
+	{
+		Changed = 0;
+		Info.bRealtimeChanged = 0;
+		++Stats.RealtimeSkips;
+	}
 	if( Changed )
 	{
+		FlushPending();
 		UBOOL FogMap = Info.Format==TEXF_RGBA7 && (Info.CacheID & 0xff)==CID_RenderFogMap;
 #ifdef WII_PROFILE
 		UBOOL WasCached = Entry->Data!=NULL;
@@ -795,6 +922,8 @@ UBOOL FGXTextureCache::Bind( INT TexMap, FTextureInfo& Info, DWORD PolyFlags )
 			return 0;
 		}
 		Info.bRealtimeChanged = 0;
+		Entry->ContentHash = ContentHash;
+		Entry->HasContentHash = HasContentHash;
 	}
 	else
 	{
@@ -809,7 +938,7 @@ UBOOL FGXTextureCache::Bind( INT TexMap, FTextureInfo& Info, DWORD PolyFlags )
 	{
 		// Keeps the texels of this map safe from evictions for its palette.
 		DrawTextures[TexMap] = Entry;
-		TlutEntry = GetTLUT( Info, (PolyFlags & PF_Masked)!=0, Changed );
+		TlutEntry = GetTLUT( Info, (PolyFlags & PF_Masked)!=0, Changed || RealtimeChanged );
 		if( !TlutEntry || !LoadTLUT(TlutEntry,TexMap,TlutSlot,TlutGeneration) )
 		{
 			WarnDefault( TEXT("palette cache is full") );
@@ -841,7 +970,9 @@ UBOOL FGXTextureCache::Bind( INT TexMap, FTextureInfo& Info, DWORD PolyFlags )
 		else if( Entry->MipCount>1 )
 			MinFilter = GX_LIN_MIP_LIN;
 		GX_InitTexObjLOD( &Object, MinFilter, MagFilter, 0.f, (FLOAT)(Entry->MipCount-1), 0.f, GX_FALSE, GX_FALSE, GX_ANISO_1 );
+		FlushPending();
 		GX_LoadTexObj( &Object, GX_TEXMAP0+TexMap );
+		WII_PROFILE_GX_TEXOBJ();
 	}
 	MapTextures[TexMap] = Entry;
 	MapTextureGenerations[TexMap] = Entry->Generation;
@@ -866,8 +997,8 @@ void FGXTextureCache::GetStatsLine( TCHAR* Result ) const
 {
 	if( !Result )
 		return;
-	appSprintf( Result, TEXT("entries=%d bytes_used=%u peak_bytes=%u uploads=%u light_uploads=%u fog_uploads=%u realtime_reuploads=%u evictions=%u gpu_syncs=%u frame_bytes_touched_peak=%u tlut_loads=%u"),
+	appSprintf( Result, TEXT("entries=%d bytes_used=%u peak_bytes=%u uploads=%u light_uploads=%u fog_uploads=%u realtime_reuploads=%u evictions=%u gpu_syncs=%u frame_bytes_touched_peak=%u tlut_loads=%u tlut_uploads=%u realtime_skips=%u"),
 		Stats.Entries, (unsigned)Stats.BytesUsed, (unsigned)Stats.PeakBytes, (unsigned)Stats.Uploads,
 		(unsigned)Stats.LightUploads, (unsigned)Stats.FogUploads, (unsigned)Stats.RealtimeReuploads, (unsigned)Stats.Evictions,
-		(unsigned)Stats.GPUSyncs, (unsigned)Stats.FrameBytesTouchedPeak, (unsigned)Stats.TLUTLoads );
+		(unsigned)Stats.GPUSyncs, (unsigned)Stats.FrameBytesTouchedPeak, (unsigned)Stats.TLUTLoads, (unsigned)Stats.TLUTUploads, (unsigned)Stats.RealtimeSkips );
 }

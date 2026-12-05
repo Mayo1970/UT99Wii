@@ -12,6 +12,8 @@ DURATION="$(printenv DURATION)"
 [ -n "$DURATION" ] || DURATION=60
 VSYNC="$(printenv VSYNC)"
 [ -n "$VSYNC" ] || VSYNC=1
+SYNCGPU="$(printenv SYNCGPU)"
+[ -n "$SYNCGPU" ] || SYNCGPU=0
 GFX="$(printenv GFX)"
 [ -n "$GFX" ] || GFX=Null
 RENDEV="$(printenv RENDEV)"
@@ -32,6 +34,7 @@ case $TIMEOUT in *[!0-9]*|'') fail "invalid TIMEOUT" ;; esac
 [ "$DURATION" -gt 0 ] || fail "invalid DURATION"
 [ "$TIMEOUT" -gt 0 ] || fail "invalid TIMEOUT"
 case $VSYNC in 0|1) ;; *) fail "VSYNC must be 0 or 1" ;; esac
+case $SYNCGPU in 0|1) ;; *) fail "SYNCGPU must be 0 or 1" ;; esac
 case $SD_CLUSTER_KB in 4|8|16|32) ;; *) fail "SD_CLUSTER_KB must be 4, 8, 16 or 32" ;; esac
 case $GFX in Null|Vulkan) ;; *) fail "GFX must be Null or Vulkan" ;; esac
 
@@ -71,7 +74,7 @@ sh "$ROOT/tools/docker-make.sh" cmake -S Source -B "$BUILD_OUT" -G Ninja \
 sh "$ROOT/tools/docker-make.sh" cmake --build "$BUILD_OUT" --target UT99Wii >/dev/null \
 	|| fail "Wii profiling build failed"
 
-echo "== Dolphin profiler run ($MAP, $BOTS bots, ${DURATION}s, vsync=$VSYNC, $GFX)"
+echo "== Dolphin profiler run ($MAP, $BOTS bots, ${DURATION}s, vsync=$VSYNC, syncgpu=$SYNCGPU, $GFX)"
 MSYS_NO_PATHCONV=1 docker build -q -t "$IMAGE" "$(winpath "$ROOT/tools/dolphin_docker")" >/dev/null \
 	|| fail "Dolphin image build failed"
 rm -f "$ROOT/$OUT/prof_samples.bin" "$ROOT/$OUT/cpu_profile.txt"
@@ -82,6 +85,8 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	TIMEOUT=$3
 	MAP=$4
 	GFX=$5
+	SYNCGPU=$7
+	if [ "$SYNCGPU" = 1 ]; then CPU_THREAD=True; GPU_SYNC=True; else CPU_THREAD=False; GPU_SYNC=False; fi
 	SD=/tmp/sd.raw
 	U=/tmp/user
 	mkdir -p "$U" && cp -r "$OUT/user/Config" "$U/" || { printf "setup: cannot copy Dolphin config\n" > "$OUT/run.status"; exit 0; }
@@ -135,7 +140,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	fi
 	: > "$LOG"
 	dolphin-emu-nogui -p headless -u "$U" -C "Dolphin.Core.GFXBackend=$GFX" \
-		-C Dolphin.Core.CPUThread=False -C Dolphin.Core.FallbackRegion=1 \
+		-C "Dolphin.Core.CPUThread=$CPU_THREAD" -C "Dolphin.Core.SyncGPU=$GPU_SYNC" -C Dolphin.Core.FallbackRegion=1 \
 		-C "Dolphin.DSP.Backend=No Audio Output" -C Dolphin.Core.WiiSDCard=True \
 		-C Dolphin.General.WiiSDCardPath="$SD" -e "$BUILD/boot.dol" > "$LOG" 2>&1 &
 	PID=$!
@@ -157,7 +162,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	# The CPU sampler writes next to the game; the file name is unique on the card.
 	SAMPLES=$(mdir -/ -b -i "$SD" :: 2>/dev/null | grep -i "prof_samples.bin" | head -n 1)
 	[ -z "$SAMPLES" ] || mcopy -n -i "$SD" "$SAMPLES" "$OUT/prof_samples.bin" || true
-' sh "$OUT" "$BUILD_OUT" "$TIMEOUT" "$MAP" "$GFX" "$SD_CLUSTER_KB" || fail "Dolphin invocation failed"
+' sh "$OUT" "$BUILD_OUT" "$TIMEOUT" "$MAP" "$GFX" "$SD_CLUSTER_KB" "$SYNCGPU" || fail "Dolphin invocation failed"
 if [ -s "$ROOT/$OUT/prof_samples.bin" ]; then
 	sh "$ROOT/tools/docker-make.sh" powerpc-eabi-nm -C -n --defined-only "$BUILD_OUT/WiiLaunch/UT99Wii.elf" > "$ROOT/$OUT/syms.txt" \
 		|| fail "cannot read ELF symbols"

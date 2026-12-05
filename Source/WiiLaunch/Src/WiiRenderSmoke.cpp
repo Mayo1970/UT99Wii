@@ -338,7 +338,7 @@ static void WiiRenderSmokeFinish( UEngine* Engine )
 		Device = Cast<UGXRenderDevice>( Engine->Client->Viewports(0)->RenDev );
 	if( Device )
 	{
-		TCHAR TextureLine[256];
+		TCHAR TextureLine[512];
 		Device->GetTextureCacheStatsLine( TextureLine );
 		printf( "UTW_RENDER texture %s\n", appToAnsi(TextureLine) );
 	}

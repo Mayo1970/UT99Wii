@@ -641,7 +641,7 @@ static void RunWiiSmokeChecks( UGameEngine* Engine, INT TickCount, UClass* BotCl
 	if( GXDevice )
 	{
 		FGXTextureCacheStats TextureStats;
-		TCHAR TextureLine[256];
+		TCHAR TextureLine[512];
 		GXDevice->GetTextureCacheStats( TextureStats );
 		GXDevice->GetTextureCacheStatsLine( TextureLine );
 		printf( "UTW_GXTEX %s\n", appToAnsi(TextureLine) );
@@ -650,7 +650,7 @@ static void RunWiiSmokeChecks( UGameEngine* Engine, INT TickCount, UClass* BotCl
 		if( !TextureStats.LightUploads )
 			WiiSmokeSetFailure( Failure, TEXT("GX light map uploads were zero") );
 		if( TextureStats.BytesUsed>WII_TEXTURE_CACHE_BYTES || TextureStats.PeakBytes>WII_TEXTURE_CACHE_BYTES )
-			WiiSmokeSetFailure( Failure, TEXT("GX texture cache exceeded 12 MB") );
+			WiiSmokeSetFailure( Failure, TEXT("GX texture cache exceeded 16 MB") );
 	}
 	INT Presents = WiiVideoGetPresentedFrames();
 	INT Xfb0Presents = WiiVideoGetXfbFrameCount( 0 );

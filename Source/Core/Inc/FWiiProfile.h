@@ -19,6 +19,11 @@ struct FWiiProfileCounters
 	uint32_t DrawCalls;
 	uint32_t Presents;
 	uint32_t MissedVSyncs;
+	uint32_t Prims;
+	uint32_t Verts;
+	uint32_t TexObjs;
+	uint32_t TLUTLoads;
+	uint32_t TextureEvictions;
 };
 
 extern FWiiProfileCounters G_WiiProfile;
@@ -52,6 +57,10 @@ private:
 #define WII_PROFILE_GPU_WAIT_END(Name) do { G_WiiProfile.GPUWaitCycles += appCycles() - (Name); } while(0)
 #define WII_PROFILE_VSYNC_WAIT_END(Name) do { G_WiiProfile.VSyncWaitCycles += appCycles() - (Name); } while(0)
 #define WII_PROFILE_TEX_UPLOAD_SCOPE FWiiProfileTexUploadScope WiiProfileTexUploadScope
+#define WII_PROFILE_GX_PRIMITIVE(Count) do { ++G_WiiProfile.Prims; G_WiiProfile.Verts += (Count); } while(0)
+#define WII_PROFILE_GX_TEXOBJ() do { ++G_WiiProfile.TexObjs; } while(0)
+#define WII_PROFILE_GX_TLUT() do { ++G_WiiProfile.TLUTLoads; } while(0)
+#define WII_PROFILE_GX_EVICTION() do { ++G_WiiProfile.TextureEvictions; } while(0)
 
 #else
 
@@ -60,6 +69,10 @@ private:
 #define WII_PROFILE_GPU_WAIT_END(Name)
 #define WII_PROFILE_VSYNC_WAIT_END(Name)
 #define WII_PROFILE_TEX_UPLOAD_SCOPE
+#define WII_PROFILE_GX_PRIMITIVE(Count)
+#define WII_PROFILE_GX_TEXOBJ()
+#define WII_PROFILE_GX_TLUT()
+#define WII_PROFILE_GX_EVICTION()
 
 #endif
 

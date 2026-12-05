@@ -5,6 +5,11 @@
 IMPLEMENT_PACKAGE(GXDrv);
 IMPLEMENT_CLASS(UGXRenderDevice);
 
+static void GXDrvFlushPendingBatch( void* Context )
+{
+	((UGXRenderDevice*)Context)->FlushBatch();
+}
+
 void UGXRenderDevice::StaticConstructor()
 {
 	guard(UGXRenderDevice::StaticConstructor);
@@ -41,9 +46,10 @@ UBOOL UGXRenderDevice::Init( UViewport* InViewport, INT NewX, INT NewY, INT NewC
 	SupportsDistanceFog = 1;
 	PrefersDeferredLoad = 1;
 	SupportsTC = 0;
+	TextureCache.SetFlushCallback( GXDrvFlushPendingBatch, this );
 	if( !TextureCache.Init() )
 	{
-		debugf( NAME_Warning, TEXT("GXDrv: could not initialize the 12 MB texture cache") );
+		debugf( NAME_Warning, TEXT("GXDrv: could not initialize the 16 MB texture cache") );
 		return 0;
 	}
 	return 1;
@@ -62,6 +68,11 @@ UBOOL UGXRenderDevice::SetRes( INT NewX, INT NewY, INT NewColorBytes, UBOOL Full
 void UGXRenderDevice::Exit()
 {
 	guard(UGXRenderDevice::Exit);
+#ifdef WII_PROFILE
+	TCHAR Line[512];
+	TextureCache.GetStatsLine( Line );
+	debugf( TEXT("PROFTEXCACHE %s"), Line );
+#endif
 	TextureCache.Flush();
 	Locked = 0;
 	PendingPresent = 0;
@@ -83,7 +94,7 @@ UBOOL UGXRenderDevice::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 	guard(UGXRenderDevice::Exec);
 	if( ParseCommand(&Cmd,TEXT("GXTEX")) )
 	{
-		TCHAR Line[256];
+		TCHAR Line[512];
 		TextureCache.GetStatsLine( Line );
 		Ar.Logf( TEXT("%s"), Line );
 		return 1;

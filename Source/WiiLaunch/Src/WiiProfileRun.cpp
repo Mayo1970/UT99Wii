@@ -235,6 +235,9 @@ void WiiProfilePrintSummary()
 
 #ifdef UT99WII_PROFILE_RUN
 
+#include <tuxedo/thread.h>
+#include <tuxedo/tick.h>
+
 #ifndef UT99WII_PROFILE_MAP
 #define UT99WII_PROFILE_MAP "DM-Deck16]["
 #endif
@@ -250,6 +253,77 @@ namespace
 	static UClass* GProfileBotClass = NULL;
 	static INT GProfileLastBotIndex = INDEX_NONE;
 	static TCHAR GProfileExpectedMap[128];
+
+	// Statistical CPU sampler: a decrementer tick task reads the interrupted thread's saved context.
+	enum { SAMPLE_WORDS=16, SAMPLE_FRAMES=SAMPLE_WORDS-3, SAMPLE_WALK=96 };
+	static KTickTask GSampleTask;
+	static DWORD* GSamples = NULL;
+	static volatile DWORD GSampleCount = 0;
+	static DWORD GSampleMax = 0;
+	static UBOOL GSampling = 0;
+	static UBOOL GSampleStarted = 0;
+
+	static inline UBOOL SampleValidRam( DWORD A )
+	{
+		return !(A&3) && ((A>=0x80000000u && A<0x81800000u) || (A>=0x90000000u && A<0x94000000u));
+	}
+
+	static void SampleTick( KTickTask* )
+	{
+		DWORD N = GSampleCount;
+		if( N>=GSampleMax )
+			return;
+		KThread* T = KThreadGetSelf();
+		DWORD* Out = GSamples + N*SAMPLE_WORDS;
+		Out[0] = (DWORD)(uintptr_t)T;
+		Out[1] = T->ctx.pc;
+		Out[2] = T->ctx.lr;
+		DWORD Sp = T->ctx.gpr[1];
+		INT i = 0;
+		// Recursion (BSP walks) repeats one return address; keep it once so the callers fit.
+		for( INT Depth=0; i<SAMPLE_FRAMES && Depth<SAMPLE_WALK && SampleValidRam(Sp); Depth++ )
+		{
+			DWORD Next = *(DWORD*)Sp;
+			if( !SampleValidRam(Next) || Next<=Sp )
+				break;
+			DWORD Ret = *(DWORD*)(Next+4);
+			if( !i || Out[2+i]!=Ret )
+				Out[3+i++] = Ret;
+			Sp = Next;
+		}
+		while( i<SAMPLE_FRAMES )
+			Out[3+i++] = 0;
+		GSampleCount = N+1;
+	}
+
+	static void SampleStart()
+	{
+		GSampleMax = UT99WII_PROFILE_SECONDS*1100;
+		GSamples = (DWORD*)appMalloc( GSampleMax*SAMPLE_WORDS*sizeof(DWORD), TEXT("ProfileSamples") );
+		GSampleCount = 0;
+		// 1.009 ms: not a divisor of the 16.7 ms frame, so samples do not lock to one phase.
+		u64 Period = PPCUsToTicks(1009);
+		KTickTaskStart( &GSampleTask, SampleTick, Period, Period );
+		GSampling = 1;
+		GSampleStarted = 1;
+	}
+
+	static void SampleStop()
+	{
+		if( !GSampling )
+			return;
+		KTickTaskStop( &GSampleTask );
+		GSampling = 0;
+		FArchive* Ar = GFileManager->CreateFileWriter( TEXT("prof_samples.bin") );
+		if( Ar )
+		{
+			Ar->Serialize( GSamples, GSampleCount*SAMPLE_WORDS*sizeof(DWORD) );
+			delete Ar;
+		}
+		debugf( TEXT("PROFSAMPLES count=%u main=%08x written=%i"), (unsigned)GSampleCount, (DWORD)(uintptr_t)KThreadGetSelf(), Ar!=NULL );
+		appFree( GSamples );
+		GSamples = NULL;
+	}
 
 	static UBOOL ProfileRunMapLoaded( UGameEngine* Game )
 	{
@@ -289,8 +363,11 @@ const TCHAR* WiiProfileRunStartupCommandLine()
 	return CommandLine;
 }
 
+void appWiiSqrtSelfTest();
+
 void WiiProfileRunInit( UEngine* Engine )
 {
+	appWiiSqrtSelfTest();
 	GProfileRunWaitStart = appSeconds();
 	GProfileRunStart = 0.0;
 	GProfileLastBotChange = 0.0;
@@ -331,8 +408,12 @@ UBOOL WiiProfileRunTick( UEngine* Engine )
 		GProfileRunFailure = TEXT("engine_error");
 		return 1;
 	}
+	// Skip the precache frame and the first spawns.
+	if( !GSampleStarted && Now-GProfileRunStart>=3.0 )
+		SampleStart();
 	if( Now-GProfileRunStart >= UT99WII_PROFILE_SECONDS )
 	{
+		SampleStop();
 		GProfileRunComplete = 1;
 		return 1;
 	}

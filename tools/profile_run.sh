@@ -18,6 +18,8 @@ RENDEV="$(printenv RENDEV)"
 [ -n "$RENDEV" ] || RENDEV=GXDrv.GXRenderDevice
 TIMEOUT="$(printenv TIMEOUT)"
 [ -n "$TIMEOUT" ] || TIMEOUT=900
+SD_CLUSTER_KB="$(printenv SD_CLUSTER_KB)"
+[ -n "$SD_CLUSTER_KB" ] || SD_CLUSTER_KB=32
 BUILD_OUT=build/wii-prof-run
 OUT=build/prof-run
 winpath() { cygpath -w "$1" 2>/dev/null || echo "$1"; }
@@ -30,6 +32,7 @@ case $TIMEOUT in *[!0-9]*|'') fail "invalid TIMEOUT" ;; esac
 [ "$DURATION" -gt 0 ] || fail "invalid DURATION"
 [ "$TIMEOUT" -gt 0 ] || fail "invalid TIMEOUT"
 case $VSYNC in 0|1) ;; *) fail "VSYNC must be 0 or 1" ;; esac
+case $SD_CLUSTER_KB in 4|8|16|32) ;; *) fail "SD_CLUSTER_KB must be 4, 8, 16 or 32" ;; esac
 case $GFX in Null|Vulkan) ;; *) fail "GFX must be Null or Vulkan" ;; esac
 
 for f in System/Core.u System/Engine.u System/BotPack.u System/UTMenu.u System/IpDrv.u \
@@ -71,6 +74,7 @@ sh "$ROOT/tools/docker-make.sh" cmake --build "$BUILD_OUT" --target UT99Wii >/de
 echo "== Dolphin profiler run ($MAP, $BOTS bots, ${DURATION}s, vsync=$VSYNC, $GFX)"
 MSYS_NO_PATHCONV=1 docker build -q -t "$IMAGE" "$(winpath "$ROOT/tools/dolphin_docker")" >/dev/null \
 	|| fail "Dolphin image build failed"
+rm -f "$ROOT/$OUT/prof_samples.bin" "$ROOT/$OUT/cpu_profile.txt"
 MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w /src/files "$IMAGE" sh -c '
 	set -u
 	OUT=/src/$1
@@ -84,8 +88,9 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	LOG=$OUT/dolphin.log
 	: > "$OUT/dolphin.log"
 	setup_fail() { printf "setup: %s\n" "$1" > "$OUT/run.status"; exit 0; }
-	truncate -s 1G "$SD" || setup_fail "cannot create SD image"
-	mkfs.vfat -F 32 "$SD" >/dev/null || setup_fail "cannot format FAT32 SD image"
+	# FAT32 needs 65525+ clusters; SD Formatter uses 32 KB clusters on 8-32 GB cards.
+	truncate -s $(($6*256))M "$SD" || setup_fail "cannot create SD image"
+	mkfs.vfat -F 32 -s $(($6*2)) "$SD" >/dev/null || setup_fail "cannot format FAT32 SD image"
 	export MTOOLS_SKIP_CHECK=1
 	seed_sysconf() {
 		dolphin-emu-nogui -p headless -u "$U" -C Dolphin.Core.GFXBackend=Null \
@@ -149,7 +154,17 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	fi
 	kill -9 "$PID" 2>/dev/null || true
 	wait "$PID" 2>/dev/null || true
-' sh "$OUT" "$BUILD_OUT" "$TIMEOUT" "$MAP" "$GFX" || fail "Dolphin invocation failed"
+	# The CPU sampler writes next to the game; the file name is unique on the card.
+	SAMPLES=$(mdir -/ -b -i "$SD" :: 2>/dev/null | grep -i "prof_samples.bin" | head -n 1)
+	[ -z "$SAMPLES" ] || mcopy -n -i "$SD" "$SAMPLES" "$OUT/prof_samples.bin" || true
+' sh "$OUT" "$BUILD_OUT" "$TIMEOUT" "$MAP" "$GFX" "$SD_CLUSTER_KB" || fail "Dolphin invocation failed"
+if [ -s "$ROOT/$OUT/prof_samples.bin" ]; then
+	sh "$ROOT/tools/docker-make.sh" powerpc-eabi-nm -C -n --defined-only "$BUILD_OUT/WiiLaunch/UT99Wii.elf" > "$ROOT/$OUT/syms.txt" \
+		|| fail "cannot read ELF symbols"
+	MAIN_THREAD="$(grep -ao 'PROFSAMPLES count=[0-9]* main=[0-9a-f]*' "$ROOT/$OUT/dolphin.log" | sed 's/.*main=//' | head -n 1)"
+	(cd "$ROOT" && python3 tools/prof_report.py "$OUT/prof_samples.bin" "$OUT/syms.txt" "$OUT/cpu_profile.txt" $MAIN_THREAD) \
+		|| fail "cannot write CPU profile"
+fi
 
 LOG="$ROOT/$OUT/dolphin.log"
 [ -f "$LOG" ] || fail "Dolphin log missing"

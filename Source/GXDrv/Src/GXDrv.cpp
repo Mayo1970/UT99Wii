@@ -35,7 +35,8 @@ UBOOL UGXRenderDevice::Init( UViewport* InViewport, INT NewX, INT NewY, INT NewC
 	Locked = 0;
 	PendingPresent = 0;
 	NeedsClear = 0;
-	PrecacheOnFlip = 0;
+	// The startup map loads before the viewport exists, so its LoadMap Flush(1) never reaches this device.
+	PrecacheOnFlip = UsePrecache!=0 && !GIsEditor;
 	SupportsFogMaps = 1;
 	SupportsDistanceFog = 1;
 	PrefersDeferredLoad = 1;

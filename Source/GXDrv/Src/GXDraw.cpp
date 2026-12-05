@@ -447,9 +447,25 @@ namespace
 	}
 }
 
+#ifdef WII_PROFILE
+static INT GPrecacheCalls, GPrecacheSkipped;
+static DWORD GPrecacheCycles;
+#endif
+
 void UGXRenderDevice::Lock( FPlane FlashScale, FPlane FlashFog, FPlane ScreenClear, DWORD RenderLockFlags, BYTE* HitData, INT* HitSize )
 {
 	guard(UGXRenderDevice::Lock);
+#ifdef WII_PROFILE
+	if( GPrecacheCalls )
+	{
+		TCHAR Line[256];
+		TextureCache.GetStatsLine( Line );
+		debugf( TEXT("PROFPRECACHE calls=%i skipped=%i ms=%.1f free=%u %s"), GPrecacheCalls, GPrecacheSkipped,
+			GPrecacheCycles*GSecondsPerCycle*1000.0, (unsigned)TextureCache.FreeBytes(), Line );
+		GPrecacheCalls = GPrecacheSkipped = 0;
+		GPrecacheCycles = 0;
+	}
+#endif
 	if( PendingPresent )
 		TextureCache.EndFrame();
 	PendingPresent = 0;
@@ -809,10 +825,22 @@ void UGXRenderDevice::ReadPixels( FColor* Pixels )
 void UGXRenderDevice::PrecacheTexture( FTextureInfo& Info, DWORD PolyFlags )
 {
 	guard(UGXRenderDevice::PrecacheTexture);
-	// Larger than any texture, so a precache never evicts.
+#ifdef WII_PROFILE
+	++GPrecacheCalls;
+	DWORD Start = appCycles();
+#endif
+	// Larger than any texture, so a precache never evicts; the rest is headroom for lightmaps in play.
 	if( TextureCache.FreeBytes()<2*1024*1024 )
+	{
+#ifdef WII_PROFILE
+		++GPrecacheSkipped;
+#endif
 		return;
+	}
 	TextureCache.BeginDraw();
 	TextureCache.Bind( GXMAP_Base, Info, PolyFlags & (PF_Masked|PF_NoSmooth) );
+#ifdef WII_PROFILE
+	GPrecacheCycles += appCycles()-Start;
+#endif
 	unguard;
 }

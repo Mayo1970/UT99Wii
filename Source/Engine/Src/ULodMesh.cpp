@@ -160,7 +160,16 @@ void ULodMesh::GetFrame
 	guard(UMesh::GetFrame);
 
 	// Make sure any used lazy-loadable arrays are ready.
+#ifdef WII_PROFILE
+	UBOOL WiiWasEmpty = Verts.Num()==0;
+	DWORD WiiLoadStart = appCycles();
+#endif
 	Verts.Load();
+#ifdef WII_PROFILE
+	FLOAT WiiLoadMs = (appCycles()-WiiLoadStart)*GSecondsPerCycle*1000.f;
+	if( WiiWasEmpty && WiiLoadMs>=2.f )
+		debugf( TEXT("PROFMESH ms=%.1f verts=%i bytes=%i %s"), WiiLoadMs, Verts.Num(), Verts.Num()*(INT)sizeof(FMeshVert), GetPathName() );
+#endif
 
 	AActor*	AnimOwner = NULL;
 

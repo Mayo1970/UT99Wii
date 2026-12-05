@@ -865,6 +865,17 @@ public:
 	{
 		return sqrtf( (FLOAT)i / 16384.f );
 	}
+#ifdef PLATFORM_WII
+	// newlib sinf/cosf cost about 3% of a botmatch; the 64 KB table also matches the PC values.
+	FLOAT SinTab( int i )
+	{
+		return TrigFLOAT[((i>>ANGLE_SHIFT)&(NUM_ANGLES-1))];
+	}
+	FLOAT CosTab( int i )
+	{
+		return TrigFLOAT[(((i+16384)>>ANGLE_SHIFT)&(NUM_ANGLES-1))];
+	}
+#else
 	FLOAT SinTab( int i )
 	{
 		return sinf( ((i>>ANGLE_SHIFT)&(NUM_ANGLES-1)) * 2.f * (FLOAT)PI / (FLOAT)NUM_ANGLES );
@@ -873,6 +884,7 @@ public:
 	{
 		return cosf( ((i>>ANGLE_SHIFT)&(NUM_ANGLES-1)) * 2.f * (FLOAT)PI / (FLOAT)NUM_ANGLES );
 	}
+#endif
 	FLOAT SinFloat( FLOAT F )
 	{
 		return sinf( F );
@@ -912,6 +924,9 @@ private:
 	FLOAT  TrigFLOAT		[NUM_ANGLES];
 	FLOAT  SqrtFLOAT		[NUM_SQRTS];
 	FLOAT  LightSqrtFLOAT	[NUM_SQRTS];
+#elif defined(PLATFORM_WII)
+private:
+	FLOAT  TrigFLOAT		[NUM_ANGLES];
 #endif
 };
 

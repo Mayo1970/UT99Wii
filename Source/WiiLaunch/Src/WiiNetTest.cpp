@@ -861,6 +861,9 @@ static void WiiNetTestBeginClientPlay( UBOOL BrowserPhase )
 	}
 	if( !GNetTestClientPawn->PlayerReplicationInfo || !GNetTestClientPawn->PlayerReplicationInfo->PlayerName.Len() )
 	{
+		// The pawn's PRI reference can replicate a few ticks after the PRI actors themselves.
+		if( appSeconds()-GNetTestPhaseStart<=90.0 )
+			return;
 		WiiNetTestFail( TEXT("client pawn is not possessed") );
 		return;
 	}

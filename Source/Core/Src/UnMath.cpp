@@ -33,6 +33,9 @@ FGlobalMath::FGlobalMath()
 		FLOAT Temp			= (1.0-S);// Was (2*S*S*S-3*S*S+1);
 		SqrtFLOAT[i]		= appSqrt((FLOAT)i / 16384.0);
 	}
+#elif defined(PLATFORM_WII)
+	for( int i=0; i<NUM_ANGLES; i++ )
+		TrigFLOAT[i] = appSin((FLOAT)i * 2.0 * PI / (FLOAT)NUM_ANGLES);
 #endif
 }
 

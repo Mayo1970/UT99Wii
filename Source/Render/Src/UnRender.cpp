@@ -167,6 +167,24 @@ void URender::Destroy()
 //
 // Precache.
 //
+#ifdef WII_PROFILE
+#include "FMallocWii.h"
+#endif
+#ifdef PLATFORM_WII
+static void WiiPrecacheTexture( UViewport* Viewport, UTexture* Tex )
+{
+	// Bounded walk: animation chains loop back to their first frame.
+	for( INT i=0; Tex && i<64; i++, Tex=Tex->AnimNext )
+	{
+		if( Tex->bParametric )
+			continue;
+		FTextureInfo T;
+		Tex->Lock( T, Viewport->LastUpdateTime, -1, Viewport->RenDev );
+		Viewport->RenDev->PrecacheTexture( T, Tex->PolyFlags );
+		Tex->Unlock( T );
+	}
+}
+#endif
 void URender::Precache( UViewport* Viewport )
 {
 	guard(URender::Precache);
@@ -196,6 +214,26 @@ void URender::Precache( UViewport* Viewport )
 			}
 		}
 	}
+#ifdef PLATFORM_WII
+	// The 12 MB cache holds about half the loaded textures: game actors and meshes go before menus.
+	for( TObjectIterator<UClass> ItC; ItC; ++ItC )
+	{
+		if( !ItC->IsChildOf(AActor::StaticClass()) || !ItC->Defaults.Num() )
+			continue;
+		BYTE* Defaults = &ItC->Defaults(0);
+		for( TFieldIterator<UProperty> ItP(*ItC); ItP; ++ItP )
+		{
+			UObjectProperty* Prop = Cast<UObjectProperty>( *ItP );
+			if( !Prop || !Prop->PropertyClass || !Prop->PropertyClass->IsChildOf(UTexture::StaticClass()) )
+				continue;
+			for( INT k=0; k<Prop->ArrayDim; k++ )
+				WiiPrecacheTexture( Viewport, *(UTexture**)(Defaults + Prop->Offset + k*Prop->ElementSize) );
+		}
+	}
+	for( TObjectIterator<UMesh> ItM; ItM; ++ItM )
+		for( INT i=0; i<ItM->Textures.Num(); i++ )
+			WiiPrecacheTexture( Viewport, ItM->Textures(i) );
+#endif
 	for( TObjectIterator<UTexture> It; It; ++It )
 	{
 		if( !It->bParametric )
@@ -208,6 +246,36 @@ void URender::Precache( UViewport* Viewport )
 			unguardf((TEXT("(%s)"),It->GetPathName()));
 		}
 	}
+#ifdef PLATFORM_WII
+	// Lazy mesh data read from SD on first draw stalls a frame for up to 190 ms (player meshes).
+	{
+#ifdef WII_PROFILE
+		INT Count=0, Bytes=0;
+		DWORD Start = appCycles();
+#endif
+		for( TObjectIterator<UMesh> ItM; ItM; ++ItM )
+		{
+#ifdef WII_PROFILE
+			if( !ItM->Verts.Num() )
+				++Count;
+#endif
+			ItM->Verts.Load();
+			if( !ItM->IsA(ULodMesh::StaticClass()) )
+			{
+				ItM->Tris.Load();
+				ItM->Connects.Load();
+				ItM->VertLinks.Load();
+			}
+#ifdef WII_PROFILE
+			Bytes += ItM->Verts.Num()*sizeof(FMeshVert);
+#endif
+		}
+#ifdef WII_PROFILE
+		debugf( TEXT("PROFMESHPRECACHE loaded=%i verts_bytes=%i ms=%.1f"), Count, Bytes, (appCycles()-Start)*GSecondsPerCycle*1000.0 );
+		appWiiMemLog( *GLog, TEXT("Precache") );
+#endif
+	}
+#endif
 	unguard;
 }
 

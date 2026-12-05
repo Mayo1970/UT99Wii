@@ -11,6 +11,7 @@
 #include <sdcard/wiisd_io.h>
 #include <wiiuse/wpad.h>
 #include <ogc/pad.h>
+#include <ogc/ipc.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -142,6 +143,16 @@ static UBOOL SelectRoot( const char* Candidate )
 extern void WiiSocketStartNet();
 extern void WiiSocketShutdownNet();
 
+// Real hardware has no /dev/dolphin.
+static UBOOL RunningInDolphin()
+{
+	s32 Fd = IOS_Open( "/dev/dolphin", IPC_OPEN_NONE );
+	if( Fd<0 )
+		return 0;
+	IOS_Close( Fd );
+	return 1;
+}
+
 // Also the forced exit: the engine state can be broken, so nothing is flushed here.
 static void ReturnToLoader()
 {
@@ -154,6 +165,15 @@ static void ReturnToLoader()
 	printf( "UT99Wii: exit\n" );
 	if( GPowerLatched )
 		SYS_ResetSystem( SYS_POWEROFF, 0, 0 );
+	// Dolphin -e has no loader stub, so _exit runs into stale memory and its SD writes are lost.
+	// Its STM power-off is an async clean stop that flushes them: wait for it here.
+	if( RunningInDolphin() )
+	{
+		fflush( stdout );
+		SYS_ResetSystem( SYS_POWEROFF, 0, 0 );
+		for( ;; )
+			asm volatile( "" );
+	}
 	fflush( stdout );
 	// exit() would close leaked files on the unmounted drive, so skip the stdio cleanup.
 	_exit( 0 );

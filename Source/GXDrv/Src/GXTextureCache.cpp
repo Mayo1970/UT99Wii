@@ -774,7 +774,20 @@ UBOOL FGXTextureCache::Bind( INT TexMap, FTextureInfo& Info, DWORD PolyFlags )
 	if( Changed )
 	{
 		UBOOL FogMap = Info.Format==TEXF_RGBA7 && (Info.CacheID & 0xff)==CID_RenderFogMap;
-		if( !UploadTexture(Entry,Info,PackedFormat,FogMap) )
+#ifdef WII_PROFILE
+		UBOOL WasCached = Entry->Data!=NULL;
+		DWORD UploadStart = appCycles();
+#endif
+		UBOOL Uploaded = UploadTexture(Entry,Info,PackedFormat,FogMap);
+#ifdef WII_PROFILE
+		// Names the textures behind upload spikes (PROFWORST shows only the total).
+		FLOAT UploadMs = (appCycles()-UploadStart)*GSecondsPerCycle*1000.f;
+		if( UploadMs>=2.f )
+			debugf( TEXT("PROFTEX ms=%.1f bytes=%u size=%ix%i mips=%i fmt=%i realtime=%i reload=%i evictions=%u free=%u id=%08x%08x %s"),
+				UploadMs, (unsigned)Entry->DataBytes, Width, Height, Info.NumMips, (INT)Info.Format, (INT)Info.bRealtime,
+				(INT)WasCached, (unsigned)Stats.Evictions, (unsigned)FreeBytes(), (DWORD)(Info.CacheID>>32), (DWORD)Info.CacheID, Info.Texture ? Info.Texture->GetPathName() : TEXT("-") );
+#endif
+		if( !Uploaded )
 		{
 			Info.bRealtimeChanged = 0;
 			Remove( Entry );

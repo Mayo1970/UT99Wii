@@ -378,15 +378,35 @@ namespace
 		*Out++ = FloatBits( Vertex.Position.X );
 		*Out++ = FloatBits( Vertex.Position.Y );
 		*Out++ = FloatBits( Vertex.Position.Z );
-		for( INT i=0; i<GState.NumColors; ++i )
+		if( GState.NumColors>0 )
 		{
-			const GXColor& C = Vertex.Color[i];
+			const GXColor& C = Vertex.Color[0];
 			*Out++ = ((DWORD)C.r<<24) | ((DWORD)C.g<<16) | ((DWORD)C.b<<8) | C.a;
 		}
-		for( INT i=0; i<GState.NumCoords; ++i )
+		if( GState.NumColors>1 )
 		{
-			*Out++ = FloatBits( Vertex.Tex[i][0] );
-			*Out++ = FloatBits( Vertex.Tex[i][1] );
+			const GXColor& C = Vertex.Color[1];
+			*Out++ = ((DWORD)C.r<<24) | ((DWORD)C.g<<16) | ((DWORD)C.b<<8) | C.a;
+		}
+		if( GState.NumCoords>0 )
+		{
+			*Out++ = FloatBits(Vertex.Tex[0][0]); *Out++ = FloatBits(Vertex.Tex[0][1]);
+		}
+		if( GState.NumCoords>1 )
+		{
+			*Out++ = FloatBits(Vertex.Tex[1][0]); *Out++ = FloatBits(Vertex.Tex[1][1]);
+		}
+		if( GState.NumCoords>2 )
+		{
+			*Out++ = FloatBits(Vertex.Tex[2][0]); *Out++ = FloatBits(Vertex.Tex[2][1]);
+		}
+		if( GState.NumCoords>3 )
+		{
+			*Out++ = FloatBits(Vertex.Tex[3][0]); *Out++ = FloatBits(Vertex.Tex[3][1]);
+		}
+		if( GState.NumCoords>4 )
+		{
+			*Out++ = FloatBits(Vertex.Tex[4][0]); *Out++ = FloatBits(Vertex.Tex[4][1]);
 		}
 	}
 
@@ -654,11 +674,16 @@ void UGXRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surfa
 		GetMapping( *Surface.LightMap, UDot, VDot, -0.5f, Maps[NumMaps++] );
 		Program |= GXPROG_Light;
 	}
+	UBOOL Fog = 0;
 	if( Surface.FogMap )
 	{
 		TextureCache.Bind( GXMAP_Fog, *Surface.FogMap, OtherFlags );
-		GetMapping( *Surface.FogMap, UDot, VDot, -0.5f, Maps[NumMaps++] );
-		Program |= GXPROG_Fog;
+		Fog = !TextureCache.IsFogMapClear( GXMAP_Fog );
+		if( Fog )
+		{
+			GetMapping( *Surface.FogMap, UDot, VDot, -0.5f, Maps[NumMaps++] );
+			Program |= GXPROG_Fog;
+		}
 	}
 	if( Detail )
 		TextureCache.Bind( GXMAP_Detail, *Surface.DetailTexture, OtherFlags );

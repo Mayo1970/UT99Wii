@@ -49,7 +49,7 @@ UBOOL UGXRenderDevice::Init( UViewport* InViewport, INT NewX, INT NewY, INT NewC
 	TextureCache.SetFlushCallback( GXDrvFlushPendingBatch, this );
 	if( !TextureCache.Init() )
 	{
-		debugf( NAME_Warning, TEXT("GXDrv: could not initialize the 12 MB texture cache") );
+		debugf( NAME_Warning, TEXT("GXDrv: could not initialize the 16 MB texture cache") );
 		return 0;
 	}
 	return 1;

@@ -419,7 +419,7 @@ static void TestLRU( FGXTextureCache& Cache )
 	UBOOL Ok = 1, InBudget = 1;
 	TexBegin();
 	TexDraw( Cache, Hot.Info, PF_NoSmooth, 20, 20, 64, 64 );
-	// About 26 MB of textures through the 12 MB cache, 30 per frame.
+	// About 26 MB of textures through the 16 MB cache, 30 per frame.
 	for( INT i=0; i<300; ++i )
 	{
 		for( INT j=0; j<9; ++j )

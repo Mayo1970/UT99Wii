@@ -3980,6 +3980,44 @@ void UFractalTexture::Init( INT  InUSize, INT  InVSize )
     unguard;
 }
 
+void UFractalTexture::Tick( FLOAT DeltaSeconds )
+{
+	guard(UFractalTexture::Tick);
+#ifdef PLATFORM_WII
+	if( LastUpdateTime==0.0 )
+		UTexture::Tick( DeltaSeconds );
+	else if( MaxFrameRate==0.f || MaxFrameRate>30.f )
+	{
+		// Keep frame-stepped fractals at their original 60 Hz simulation rate.
+		// The cap keeps a texture that was off screen for a long time from stalling a frame.
+		INT Steps = Clamp( appRound(DeltaSeconds*60.f), 1, 4 );
+		FLOAT Step = DeltaSeconds/Steps;
+		for( INT i=0; i<Steps; ++i )
+			UTexture::Tick( Step );
+	}
+	else
+		UTexture::Tick( DeltaSeconds );
+#else
+	UTexture::Tick( DeltaSeconds );
+#endif
+	unguardobj;
+}
+
+void UFractalTexture::Update( DOUBLE CurrentTime )
+{
+	guard(UFractalTexture::Update);
+	UBOOL Due = CurrentTime!=LastUpdateTime;
+#ifdef PLATFORM_WII
+	// Batch the same simulation interval into one visible bitmap update.
+	DOUBLE DeltaSeconds = CurrentTime-LastUpdateTime;
+	if( LastUpdateTime!=0.0 && DeltaSeconds>=0.0 && DeltaSeconds<1.0/30.0 )
+		Due = 0;
+#endif
+	if( Due )
+		UTexture::Update( CurrentTime );
+	unguardobj;
+}
+
 
 void UFractalTexture::PostLoad()
 {

@@ -128,6 +128,7 @@ struct FGXTextureCache::FEntry
 	QWORD LastFrameTouched;
 	DWORD ContentHash;
 	UBOOL HasContentHash;
+	UBOOL FogClear;
 	UBOOL InUse;
 };
 
@@ -610,6 +611,23 @@ UBOOL FGXTextureCache::UploadTexture( FEntry* Entry, FTextureInfo& Info, EGXText
 		WarnDefault( TEXT("mip 0 has no data") );
 		return 0;
 	}
+	UBOOL FogClear = FogMap;
+	if( FogClear )
+		for( INT i=0; i<MipCount && FogClear; ++i )
+		{
+			INT MipWidth = GXTextureMipDimension(Width,i);
+			INT MipHeight = GXTextureMipDimension(Height,i);
+			INT UClamp = GXTextureMipClamp( Info.UClamp, i, MipWidth );
+			INT VClamp = GXTextureMipClamp( Info.VClamp, i, MipHeight );
+			for( INT Y=0; Y<VClamp && FogClear; ++Y )
+				for( INT X=0; X<UClamp; ++X )
+					// The fog stage adds the fog colour also where the alpha is 0, so all bytes must be 0.
+					if( ((const DWORD*)Sources[i])[(size_t)Y*MipWidth+X] )
+					{
+						FogClear = 0;
+						break;
+					}
+		}
 
 	if( Entry->DataBytes!=TotalBytes || !Entry->Data )
 	{
@@ -684,6 +702,7 @@ UBOOL FGXTextureCache::UploadTexture( FEntry* Entry, FTextureInfo& Info, EGXText
 	Entry->MipCount = MipCount;
 	Entry->SourceFormat = (BYTE)Info.Format;
 	Entry->Format = Format==GXTF_CI8 ? GXENTRY_CI8 : GXENTRY_RGBA8;
+	Entry->FogClear = FogClear;
 	Entry->Generation = GXTextureGeneration( NextGeneration );
 	++Stats.Uploads;
 	if( Info.Format==TEXF_RGBA7 )
@@ -842,14 +861,18 @@ UBOOL FGXTextureCache::Bind( INT TexMap, FTextureInfo& Info, DWORD PolyFlags )
 			DrawTextures[TexMap] = Last;
 			DrawTLUTs[TexMap] = Tlut;
 			Last->LastUseSerial = CurrentSerial;
-			TouchFrame( Last );
-			Touch( Last );
+			if( Last->LastFrameTouched!=CurrentFrameSerial )
+				TouchFrame( Last );
+			if( Last!=LruHead )
+				Touch( Last );
 			if( Tlut )
 			{
 				TLUTSlots[Slot].LastUse = ++TlutClock;
 				Tlut->LastUseSerial = CurrentSerial;
-				TouchFrame( Tlut );
-				Touch( Tlut );
+				if( Tlut->LastFrameTouched!=CurrentFrameSerial )
+					TouchFrame( Tlut );
+				if( Tlut!=LruHead )
+					Touch( Tlut );
 			}
 			return 1;
 		}
@@ -986,6 +1009,12 @@ UBOOL FGXTextureCache::Bind( INT TexMap, FTextureInfo& Info, DWORD PolyFlags )
 	Touch( Entry );
 	return 1;
 	unguard;
+}
+
+UBOOL FGXTextureCache::IsFogMapClear( INT TexMap ) const
+{
+	FEntry* Entry = TexMap>=0 && TexMap<TexMapCount ? MapTextures[TexMap] : NULL;
+	return Entry && Entry->InUse && Entry->FogClear;
 }
 
 void FGXTextureCache::GetStats( FGXTextureCacheStats& OutStats ) const

@@ -215,7 +215,7 @@ void URender::Precache( UViewport* Viewport )
 		}
 	}
 #ifdef PLATFORM_WII
-	// The 12 MB cache holds about half the loaded textures: game actors and meshes go before menus.
+	// The 16 MB cache holds about half the loaded textures: game actors and meshes go before menus.
 	for( TObjectIterator<UClass> ItC; ItC; ++ItC )
 	{
 		if( !ItC->IsChildOf(AActor::StaticClass()) || !ItC->Defaults.Num() )
@@ -234,7 +234,7 @@ void URender::Precache( UViewport* Viewport )
 		for( INT i=0; i<ItM->Textures.Num(); i++ )
 			WiiPrecacheTexture( Viewport, ItM->Textures(i) );
 #endif
-	// The Wii preload set above covers play; scanning all loaded textures also fills the 12 MB cache with unused assets.
+	// The Wii preload set above covers play; scanning all loaded textures also fills the texture cache with unused assets.
 #ifndef PLATFORM_WII
 	for( TObjectIterator<UTexture> It; It; ++It )
 	{

@@ -37,6 +37,7 @@ public:
 	void EndBatch();
 	void EndFrame();
 	UBOOL Bind( INT TexMap, FTextureInfo& Info, DWORD PolyFlags );
+	UBOOL IsFogMapClear( INT TexMap ) const;
 	size_t FreeBytes() const { return Initialized ? Heap.FreeBytes() : 0; }
 	void GetStats( FGXTextureCacheStats& OutStats ) const;
 	void GetStatsLine( TCHAR* Result ) const;

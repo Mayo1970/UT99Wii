@@ -6,7 +6,7 @@
 
 static constexpr size_t WII_MEM1_LIBC_RESERVE = 4u * 1024u * 1024u;
 static constexpr size_t WII_MEM2_LIBC_RESERVE = 3u * 1024u * 1024u;
-static constexpr size_t WII_TEXTURE_CACHE_BYTES = 12u * 1024u * 1024u;
+static constexpr size_t WII_TEXTURE_CACHE_BYTES = 16u * 1024u * 1024u;
 static constexpr size_t WII_GCACHE_BYTES = 4u * 1024u * 1024u;
 static constexpr size_t WII_MEM1_HOT_RESERVE = 2u * 1024u * 1024u;
 static constexpr size_t WII_LARGE_ALLOC = 32u * 1024u;

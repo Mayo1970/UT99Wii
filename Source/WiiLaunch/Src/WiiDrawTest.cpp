@@ -116,6 +116,13 @@ static void DrawTestSetupFrame()
 	GDrawTestFrame.Proj = FVector( 0.5f-0.5f*GDrawTestFrame.FX, 0.5f-0.5f*GDrawTestFrame.FY, GDrawTestFrame.FX*0.5f );
 }
 
+// Draws are batched until the next state change or Unlock, so a pixel check flushes first.
+static void DrawTestSync( UGXRenderDevice& Device )
+{
+	Device.FlushBatch();
+	GX_DrawDone();
+}
+
 static void DrawTestBegin( UGXRenderDevice& Device, FPlane Clear=FPlane(0.f,0.f,0.f,1.f) )
 {
 	Device.Lock( FPlane(0.5f,0.5f,0.5f,0.f), FPlane(0.f,0.f,0.f,0.f), Clear,
@@ -125,7 +132,7 @@ static void DrawTestBegin( UGXRenderDevice& Device, FPlane Clear=FPlane(0.f,0.f,
 
 static void DrawTestEnd( UGXRenderDevice& Device )
 {
-	GX_DrawDone();
+	DrawTestSync( Device );
 	Device.Unlock( 0 );
 }
 
@@ -247,7 +254,7 @@ static UBOOL DrawTestBlendTile( UGXRenderDevice& Device, DWORD Flags, BYTE SrcR,
 	DrawTestBackground( Device, Back );
 	DrawTestDrawTile( Device, Front, 220.f, 150.f, 180.f, 140.f, 100.f, Flags,
 		FPlane(1.f,1.f,1.f,1.f), 0.f, 0.f, 1.f, 1.f );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL Ok = DrawTestPixel( 300, 220, ExpR, ExpG, ExpB );
 	DrawTestEnd( Device );
 	return Ok;
@@ -268,7 +275,7 @@ static UBOOL DrawTestRunTilePosition( UGXRenderDevice& Device )
 	DrawTestBegin( Device );
 	DrawTestDrawTile( Device, Tex, 80.f, 60.f, 160.f, 120.f, 100.f, PF_NoSmooth,
 		FPlane(0.5f,0.5f,0.5f,1.f), 0.f, 0.f, 2.f, 2.f );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL Ok = DrawTestPixel( 100, 80, 120, 10, 10 ) && DrawTestPixel( 220, 80, 10, 120, 10 ) &&
 		DrawTestPixel( 100, 160, 10, 10, 120 ) && DrawTestPixel( 220, 160, 120, 120, 120 );
 	DrawTestEnd( Device );
@@ -287,7 +294,7 @@ static UBOOL DrawTestRunMaskedTile( UGXRenderDevice& Device )
 	DrawTestBackground( Device, Back );
 	DrawTestDrawTile( Device, Mask, 240.f, 160.f, 160.f, 100.f, 100.f,
 		PF_Masked|PF_NoSmooth, FPlane(1.f,1.f,1.f,1.f), 0.f, 0.f, 2.f, 1.f );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL Ok = DrawTestPixel( 280, 210, 20, 40, 180 ) && DrawTestPixel( 360, 210, 240, 30, 20 );
 	DrawTestEnd( Device );
 	return Ok;
@@ -325,14 +332,14 @@ static void DrawTestRunComplexBasic( UGXRenderDevice& Device )
 	Fog.FillRGBA7( 0, 0, 0, 0 );
 	DrawTestBegin( Device );
 	DrawTestComplex( Device, Base );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL BaseOk = DrawTestPixel( 320, 240, 200, 100, 50 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "complex-base", BaseOk );
 
 	DrawTestBegin( Device );
 	DrawTestComplex( Device, Base, PF_NoSmooth, &Light );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	INT Neutral = DrawTestClamp( (200*2*DrawTestExpand7(64)+127)/255 );
 	UBOOL NeutralOk = DrawTestPixel( 320, 240, Neutral, DrawTestClamp((100*2*DrawTestExpand7(64)+127)/255),
 		DrawTestClamp((50*2*DrawTestExpand7(64)+127)/255) );
@@ -342,7 +349,7 @@ static void DrawTestRunComplexBasic( UGXRenderDevice& Device )
 	Light.FillRGBA7( 0, 0, 0 );
 	DrawTestBegin( Device );
 	DrawTestComplex( Device, Base, PF_NoSmooth, &Light );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL DarkOk = DrawTestPixel( 320, 240, 0, 0, 0 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "complex-light-dark", DarkOk );
@@ -350,7 +357,7 @@ static void DrawTestRunComplexBasic( UGXRenderDevice& Device )
 	Light.FillRGBA7( 127, 127, 127 );
 	DrawTestBegin( Device );
 	DrawTestComplex( Device, Base, PF_NoSmooth, &Light );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL BrightOk = DrawTestPixel( 320, 240, 255, 200, 100 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "complex-light-bright-clamp", BrightOk );
@@ -358,7 +365,7 @@ static void DrawTestRunComplexBasic( UGXRenderDevice& Device )
 	Light.FillRGBA7( 64, 64, 64 );
 	DrawTestBegin( Device );
 	DrawTestComplex( Device, Base, PF_NoSmooth, NULL, &Macro );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL MacroOk = DrawTestPixel( 320, 240, 200, 100, 50 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "complex-base-macro", MacroOk );
@@ -367,7 +374,7 @@ static void DrawTestRunComplexBasic( UGXRenderDevice& Device )
 	Fog.FillRGBA7( 64, 64, 64, 64 );
 	DrawTestBegin( Device );
 	DrawTestComplex( Device, Base, PF_NoSmooth, NULL, NULL, &Fog );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	INT FogChannel = DrawTestExpand7(64);
 	INT FogAlpha = DrawTestExpand7(64);
 	UBOOL FogOnlyOk = DrawTestPixel( 320, 240,
@@ -379,7 +386,7 @@ static void DrawTestRunComplexBasic( UGXRenderDevice& Device )
 
 	DrawTestBegin( Device );
 	DrawTestComplex( Device, Base, PF_NoSmooth, &Light, &Macro, &Fog );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	INT L = DrawTestExpand7(64);
 	INT F = DrawTestExpand7(64);
 	INT MacR = DrawTestClamp((200*2*64+127)/255);
@@ -404,7 +411,7 @@ static void DrawTestRunComplexBasic( UGXRenderDevice& Device )
 	DrawTestBegin( Device );
 	DrawTestBackground( Device, Back );
 	DrawTestComplex( Device, Front, PF_Translucent|PF_NoSmooth );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL TransOk = DrawTestPixel( 320, 240,
 		DrawTestClamp(40+(80*(255-40)+127)/255),
 		DrawTestClamp(180+(100*(255-180)+127)/255),
@@ -415,7 +422,7 @@ static void DrawTestRunComplexBasic( UGXRenderDevice& Device )
 	DrawTestBegin( Device );
 	DrawTestBackground( Device, Back );
 	DrawTestComplex( Device, Front, PF_Modulated|PF_NoSmooth );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL ModOk = DrawTestPixel( 320, 240, DrawTestClamp((2*80*40+127)/255),
 		DrawTestClamp((2*100*180+127)/255), DrawTestClamp((2*120*220+127)/255) );
 	DrawTestEnd( Device );
@@ -440,11 +447,11 @@ static void DrawTestRunComplexMaskDetail( UGXRenderDevice& Device )
 	DrawTestBegin( Device );
 	DrawTestBackground( Device, Back );
 	DrawTestComplex( Device, Mask, PF_Masked|PF_NoSmooth );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL MaskBackgroundOk = DrawTestPixel( 230, 240, 20, 40, 180 );
 	DrawTestDrawTile( Device, Green, 160.f, 120.f, 320.f, 240.f, 200.f, PF_NoSmooth,
 		FPlane(1.f,1.f,1.f,1.f), 0.f, 0.f, 1.f, 1.f );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL MaskNoZOk = DrawTestPixel( 230, 240, 30, 220, 40 ) && DrawTestPixel( 410, 240, 240, 30, 20 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "complex-masked-holes-keep-background", MaskBackgroundOk );
@@ -452,21 +459,21 @@ static void DrawTestRunComplexMaskDetail( UGXRenderDevice& Device )
 
 	DrawTestBegin( Device );
 	DrawTestComplex( Device, White, PF_NoSmooth, NULL, NULL, NULL, &Black, 100.f );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL NearOk = DrawTestPixel( 320, 240, 0, 0, 0 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "detail-near", NearOk );
 
 	DrawTestBegin( Device );
 	DrawTestComplex( Device, White, PF_NoSmooth, NULL, NULL, NULL, &Black, 500.f, 500.f );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL FarOk = DrawTestPixel( 320, 240, 255, 255, 255 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "detail-far-unchanged", FarOk );
 
 	DrawTestBegin( Device );
 	DrawTestComplex( Device, White, PF_NoSmooth, NULL, NULL, NULL, &Black, 100.f, 500.f );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL ClipOk = DrawTestPixel( 170, 240, 0, 0, 0 ) && DrawTestPixel( 470, 240, 255, 255, 255 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "detail-crosses-380", ClipOk );
@@ -474,7 +481,7 @@ static void DrawTestRunComplexMaskDetail( UGXRenderDevice& Device )
 	DrawTestBegin( Device );
 	DrawTestBackground( Device, Back );
 	DrawTestComplex( Device, Mask, PF_Masked|PF_NoSmooth, NULL, NULL, NULL, &Black );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL MaskDetailOk = DrawTestPixel( 230, 240, 20, 40, 180 ) && DrawTestPixel( 410, 240, 0, 0, 0 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "detail-masked-surface", MaskDetailOk );
@@ -506,14 +513,14 @@ static void DrawTestRunGouraud( UGXRenderDevice& Device )
 	White.FillRGBA( 255, 255, 255 );
 	DrawTestBegin( Device );
 	DrawTestGouraud( Device, White, PF_Unlit, FPlane(0.5f,0.25f,1.f,1.f), FPlane(0.f,0.f,0.f,0.f) );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL LitOk = DrawTestPixel( 320, 240, 128, 64, 255 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "gouraud-lit", LitOk );
 
 	DrawTestBegin( Device );
 	DrawTestGouraud( Device, White, PF_RenderFog, FPlane(1.f,0.5f,0.f,1.f), FPlane(0.25f,0.f,0.5f,0.5f) );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL FogOk = DrawTestPixel( 320, 240, 191, 64, 128 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "gouraud-fog", FogOk );
@@ -523,7 +530,7 @@ static void DrawTestRunGouraud( UGXRenderDevice& Device )
 	DrawTestBegin( Device );
 	DrawTestBackground( Device, Dim );
 	DrawTestGouraud( Device, White, PF_Modulated, FPlane(0.f,0.f,0.f,0.f), FPlane(0.f,0.f,0.f,0.f) );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL ModOk = DrawTestPixel( 320, 240, 160, 200, 240 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "gouraud-modulated", ModOk );
@@ -537,7 +544,7 @@ static void DrawTestRunGouraud( UGXRenderDevice& Device )
 	DrawTestBegin( Device );
 	DrawTestBackground( Device, Back );
 	DrawTestGouraud( Device, Mask, PF_Masked|PF_NoSmooth, FPlane(1.f,1.f,1.f,1.f), FPlane(0.f,0.f,0.f,0.f) );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL MaskOk = DrawTestPixel( 220, 240, 20, 40, 180 ) && DrawTestPixel( 410, 240, 240, 30, 20 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "gouraud-masked", MaskOk );
@@ -549,7 +556,7 @@ static void DrawTestRunGouraud( UGXRenderDevice& Device )
 	DrawTestGouraud( Device, White, PF_Invisible, FPlane(1.f,1.f,1.f,1.f), FPlane(0.f,0.f,0.f,0.f) );
 	DrawTestDrawTile( Device, Red, 160.f, 120.f, 320.f, 240.f, 200.f, PF_NoSmooth,
 		FPlane(1.f,1.f,1.f,1.f), 0.f, 0.f, 1.f, 1.f );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL InvisibleOk = DrawTestPixel( 320, 240, 20, 40, 180 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "gouraud-invisible-occludes", InvisibleOk );
@@ -563,7 +570,7 @@ static void DrawTestRunDepth( UGXRenderDevice& Device )
 	DrawTestBegin( Device );
 	DrawTestDrawTile( Device, Red, 160.f, 120.f, 320.f, 240.f, 200.f, PF_NoSmooth );
 	DrawTestDrawTile( Device, Blue, 160.f, 120.f, 320.f, 240.f, 100.f, PF_NoSmooth );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL NearLast = DrawTestPixel( 320, 240, 30, 50, 230 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "z-order-near-after-far", NearLast );
@@ -571,7 +578,7 @@ static void DrawTestRunDepth( UGXRenderDevice& Device )
 	DrawTestBegin( Device );
 	DrawTestDrawTile( Device, Blue, 160.f, 120.f, 320.f, 240.f, 100.f, PF_NoSmooth );
 	DrawTestDrawTile( Device, Red, 160.f, 120.f, 320.f, 240.f, 200.f, PF_NoSmooth );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL FarLast = DrawTestPixel( 320, 240, 30, 50, 230 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "z-order-far-after-near", FarLast );
@@ -584,7 +591,7 @@ static void DrawTestRunDepth( UGXRenderDevice& Device )
 	DrawTestBackground( Device, Blue );
 	DrawTestDrawTile( Device, HalfAlpha, 160.f, 120.f, 320.f, 240.f, 100.f, PF_Translucent|PF_NoSmooth );
 	DrawTestDrawTile( Device, Green, 160.f, 120.f, 320.f, 240.f, 200.f, PF_NoSmooth );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL NoTransZ = DrawTestPixel( 320, 240, 20, 230, 30 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "translucent-no-z-write", NoTransZ );
@@ -596,7 +603,7 @@ static void DrawTestRunDepth( UGXRenderDevice& Device )
 	DrawTestComplex( Device, White, PF_NoSmooth, NULL, NULL, NULL, NULL, 200.f );
 	Device.ClearZ( &GDrawTestFrame );
 	DrawTestComplex( Device, Red, PF_NoSmooth, NULL, NULL, NULL, NULL, 300.f );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL ClearZOk = DrawTestPixel( 320, 240, 220, 30, 30 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "clear-z-allows-farther", ClearZOk );
@@ -611,7 +618,7 @@ static void DrawTestRunTwoSided( UGXRenderDevice& Device )
 	{
 		DrawTestBegin( Device );
 		DrawTestComplex( Device, Base, PF_NoSmooth, NULL, NULL, NULL, NULL, 100.f, 100.f, Reverse );
-		GX_DrawDone();
+		DrawTestSync( Device );
 		Ok &= DrawTestPixel( 320, 240, 200, 120, 40 );
 		DrawTestEnd( Device );
 	}
@@ -638,7 +645,7 @@ static void DrawTestRunSubrectAndSafeArea( UGXRenderDevice& Device )
 	Device.SetSceneNode( &Sub );
 	Device.DrawTile( &Sub, Red.Info, 0.f, 0.f, (FLOAT)Sub.X, (FLOAT)Sub.Y, 0.f, 0.f, 1.f, 1.f,
 		NULL, 100.f, FPlane(1.f,1.f,1.f,1.f), FPlane(0.f,0.f,0.f,0.f), PF_NoSmooth );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL SubOk = DrawTestPixel( Width/2, Height/2, 220, 30, 30 ) && DrawTestPixel( Width/8, Height/8, 0, 0, 0 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "subrect-viewport-scissor", SubOk );
@@ -646,7 +653,7 @@ static void DrawTestRunSubrectAndSafeArea( UGXRenderDevice& Device )
 	WiiVideoSetSafeArea( 8 );
 	DrawTestBegin( Device );
 	DrawTestDrawTile( Device, Red, 0.f, 0.f, (FLOAT)Width, (FLOAT)Height, 100.f, PF_NoSmooth );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	INT SafeX, SafeY, SafeWidth, SafeHeight;
 	WiiVideoGetSafeAreaRect( &SafeX, &SafeY, &SafeWidth, &SafeHeight );
 	GXColor Outside;
@@ -668,7 +675,7 @@ static void DrawTestRunEndFlash( UGXRenderDevice& Device )
 	Device.SetSceneNode( &GDrawTestFrame );
 	DrawTestBackground( Device, Back );
 	Device.EndFlash();
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL Ok = DrawTestPixel( 320, 240, 91, 76, 73 ) && DrawTestPixel( 20, 20, 91, 76, 73 );
 	Device.Unlock( 0 );
 	DrawTestCheck( "end-flash-highlighted", Ok );
@@ -687,7 +694,7 @@ static void DrawTestRun2D( UGXRenderDevice& Device )
 	Device.Draw2DLine( &GDrawTestFrame, FPlane(0.f,1.f,0.f,1.f), LINE_None,
 		FVector(100.f,200.5f,200.f), FVector(300.f,200.5f,200.f) );
 	Device.Draw2DPoint( &GDrawTestFrame, FPlane(1.f,1.f,0.f,1.f), LINE_None, 380.f, 180.f, 420.f, 220.f, 100.f );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL Ok = DrawTestPixel( 200, 100, 20, 40, 180 ) && DrawTestPixel( 200, 200, 0, 255, 0 ) &&
 		DrawTestPixel( 400, 200, 255, 255, 0 );
 	DrawTestEnd( Device );
@@ -740,12 +747,12 @@ static void DrawTestRunUnlockClearAndRepeatUV( UGXRenderDevice& Device )
 	DrawTestDrawTile( Device, Purple, 160.f, 120.f, 320.f, 240.f, 100.f );
 	DrawTestEnd( Device );
 	DrawTestBegin( Device );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL ColorCleared = DrawTestPixel( 320, 240, 0, 0, 0 );
 	FDrawTestTexture Green( TEXF_RGBA8, 1, 1 );
 	Green.FillRGBA( 20, 230, 30 );
 	DrawTestDrawTile( Device, Green, 160.f, 120.f, 320.f, 240.f, 10000.f );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL Cleared = ColorCleared && DrawTestPixel( 320, 240, 20, 230, 30 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "unlock-zero-next-lock-clears-color-z", Cleared );
@@ -753,7 +760,7 @@ static void DrawTestRunUnlockClearAndRepeatUV( UGXRenderDevice& Device )
 	DrawTestBegin( Device );
 	DrawTestDrawTile( Device, Red, 260.f, 180.f, 160.f, 120.f, 100.f, PF_NoSmooth,
 		FPlane(1.f,1.f,1.f,1.f), 8193.75f, 0.f, 0.1f, 1.f );
-	GX_DrawDone();
+	DrawTestSync( Device );
 	UBOOL UvOk = DrawTestPixel( 340, 240, 20, 230, 30 );
 	DrawTestEnd( Device );
 	DrawTestCheck( "repeat-uv-offset-4096", UvOk );

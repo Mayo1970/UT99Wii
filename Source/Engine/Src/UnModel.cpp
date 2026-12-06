@@ -253,6 +253,10 @@ IMPLEMENT_CLASS(UVerts);
 void UModel::Serialize( FArchive& Ar )
 {
 	guard(UModel::Serialize);
+	#ifdef PLATFORM_WII
+	if( Ar.IsLoading() )
+		ClearWiiCollisionCache();
+	#endif
 	Super::Serialize( Ar );
 
 	//oldver
@@ -380,6 +384,9 @@ void UModel::Modify( UBOOL DoTransArrays )
 void UModel::EmptyModel( INT EmptySurfInfo, INT EmptyPolys )
 {
 	guard(UModel::EmptyModel);
+	#ifdef PLATFORM_WII
+	ClearWiiCollisionCache();
+	#endif
 
 	// Init arrays.
 	Nodes		.Empty();
@@ -422,12 +429,22 @@ void UModel::EmptyModel( INT EmptySurfInfo, INT EmptyPolys )
 // Create a new model and allocate all objects needed for it.
 //
 UModel::UModel( ABrush* Owner, UBOOL InRootOutside )
-:	RootOutside	( InRootOutside )
-,	Surfs		( this )
+:	Surfs		( this )
 ,	Vectors		( this )
 ,	Points		( this )
 ,	Verts		( this )
 ,	Nodes		( this )
+#ifdef PLATFORM_WII
+,	WiiCollisionCache			( NULL )
+,	WiiCollisionCacheSlotCount	( 0 )
+#ifdef WII_PROFILE
+,	WiiCollisionCacheBytes		( 0 )
+,	WiiCollisionCacheLeaves		( 0 )
+,	WiiCollisionCacheHulls		( 0 )
+,	WiiCollisionCacheEdges		( 0 )
+#endif
+#endif
+,	RootOutside	( InRootOutside )
 {
 	guard(UModel::UModel);
 	SetFlags( RF_Transactional );
@@ -439,6 +456,16 @@ UModel::UModel( ABrush* Owner, UBOOL InRootOutside )
 	}
 	unguard;
 }
+
+#ifdef PLATFORM_WII
+void UModel::Destroy()
+{
+	guard(UModel::Destroy);
+	ClearWiiCollisionCache();
+	Super::Destroy();
+	unguard;
+}
+#endif
 
 //
 // Build the model's bounds (min and max).

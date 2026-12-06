@@ -2108,6 +2108,9 @@ void UEditorEngine::bspBuildBounds( UModel* Model )
 
 	// Empty bounds and hulls.
 	guard(Empty);
+#ifdef PLATFORM_WII
+	Model->ClearWiiCollisionCache();
+#endif
 	Model->Bounds.Empty();
 	Model->LeafHulls.Empty();
 	for( int i=0; i<Model->Nodes.Num(); i++ )

@@ -24,6 +24,8 @@ struct FWiiProfileCounters
 	uint32_t TexObjs;
 	uint32_t TLUTLoads;
 	uint32_t TextureEvictions;
+	uint32_t BoxTraces;
+	uint32_t BoxPointChecks;
 };
 
 extern FWiiProfileCounters G_WiiProfile;
@@ -31,6 +33,10 @@ extern FWiiProfileCounters G_WiiProfile;
 void WiiProfileScriptBegin();
 void WiiProfileScriptEnd();
 void WiiProfileResetFrame();
+#ifdef UT99WII_TRACE_VERIFY
+void WiiTraceVerifyPrintSummary();
+uint32_t WiiTraceVerifyMismatchCount();
+#endif
 
 class FWiiProfileDrawScope
 {

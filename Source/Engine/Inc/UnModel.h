@@ -21,6 +21,9 @@ enum {MAX_POINTS = 32768};
 enum {MAX_NODES  = 4096};
 enum {MAX_POINTS = 8192};
 #endif
+#ifdef PLATFORM_WII
+struct FWiiCollisionLeafCache;
+#endif
 class ENGINE_API UModel : public UPrimitive
 {
 #ifndef NODECALS
@@ -42,6 +45,16 @@ class ENGINE_API UModel : public UPrimitive
 	TArray<INT>				LeafHulls;
 	TArray<FLeaf>			Leaves;
 	TArray<AActor*>			Lights;
+#ifdef PLATFORM_WII
+	FWiiCollisionLeafCache** WiiCollisionCache;
+	INT						WiiCollisionCacheSlotCount;
+#ifdef WII_PROFILE
+	DWORD					WiiCollisionCacheBytes;
+	DWORD					WiiCollisionCacheLeaves;
+	DWORD					WiiCollisionCacheHulls;
+	DWORD					WiiCollisionCacheEdges;
+#endif
+#endif
 
 	// Other variables.
 	UBOOL					RootOutside;
@@ -53,12 +66,22 @@ class ENGINE_API UModel : public UPrimitive
 
 	// Constructors.
 	UModel()
-	: RootOutside( 1 )
-	, Surfs( this )
+	: Surfs( this )
 	, Vectors( this )
 	, Points( this )
 	, Verts( this )
 	, Nodes( this )
+	#ifdef PLATFORM_WII
+	, WiiCollisionCache( NULL )
+	, WiiCollisionCacheSlotCount( 0 )
+#ifdef WII_PROFILE
+	, WiiCollisionCacheBytes( 0 )
+	, WiiCollisionCacheLeaves( 0 )
+	, WiiCollisionCacheHulls( 0 )
+	, WiiCollisionCacheEdges( 0 )
+#endif
+	#endif
+	, RootOutside( 1 )
 	{
 		EmptyModel( 1, 0 );
 	}
@@ -67,6 +90,10 @@ class ENGINE_API UModel : public UPrimitive
 	// UObject interface.
 	void Serialize( FArchive& Ar );
 	void PostLoad();
+#ifdef PLATFORM_WII
+	void Destroy();
+	void ClearWiiCollisionCache();
+#endif
 
 	// UPrimitive interface.
 	UBOOL PointCheck

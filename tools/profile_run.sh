@@ -10,6 +10,8 @@ BOTS="$(printenv BOTS)"
 [ -n "$BOTS" ] || BOTS=8
 DURATION="$(printenv DURATION)"
 [ -n "$DURATION" ] || DURATION=60
+TRACE_VERIFY="$(printenv TRACE_VERIFY)"
+[ -n "$TRACE_VERIFY" ] || TRACE_VERIFY=0
 VSYNC="$(printenv VSYNC)"
 [ -n "$VSYNC" ] || VSYNC=1
 SYNCGPU="$(printenv SYNCGPU)"
@@ -34,6 +36,7 @@ case $TIMEOUT in *[!0-9]*|'') fail "invalid TIMEOUT" ;; esac
 [ "$DURATION" -gt 0 ] || fail "invalid DURATION"
 [ "$TIMEOUT" -gt 0 ] || fail "invalid TIMEOUT"
 case $VSYNC in 0|1) ;; *) fail "VSYNC must be 0 or 1" ;; esac
+case $TRACE_VERIFY in 0|1) ;; *) fail "TRACE_VERIFY must be 0 or 1" ;; esac
 case $SYNCGPU in 0|1) ;; *) fail "SYNCGPU must be 0 or 1" ;; esac
 case $SD_CLUSTER_KB in 4|8|16|32) ;; *) fail "SD_CLUSTER_KB must be 4, 8, 16 or 32" ;; esac
 case $GFX in Null|Vulkan) ;; *) fail "GFX must be Null or Vulkan" ;; esac
@@ -69,6 +72,7 @@ echo "== Wii profiling build"
 sh "$ROOT/tools/docker-make.sh" cmake -S Source -B "$BUILD_OUT" -G Ninja \
 	-DCMAKE_TOOLCHAIN_FILE=/src/Source/cmake/Wii.toolchain.cmake \
 	-DUT99WII_PROFILE=ON -DUT99WII_PROFILE_RUN=ON -DUT99WII_LOG_FILE=OFF \
+	"-DUT99WII_TRACE_VERIFY=$TRACE_VERIFY" \
 	"-DUT99WII_PROFILE_MAP=$MAP" "-DUT99WII_PROFILE_SECONDS=$DURATION" >/dev/null \
 	|| fail "Wii profiling configuration failed"
 sh "$ROOT/tools/docker-make.sh" cmake --build "$BUILD_OUT" --target UT99Wii >/dev/null \
@@ -173,8 +177,8 @@ fi
 
 LOG="$ROOT/$OUT/dolphin.log"
 [ -f "$LOG" ] || fail "Dolphin log missing"
-grep -aE 'PROF(OVERHEAD|LOAD| n=|WORST|SUM)' "$LOG" \
-	| sed -E 's/^.*(PROF(OVERHEAD|LOAD| n=|WORST|SUM).*)$/\1/' \
+grep -aE 'PROF(OVERHEAD|LOAD| n=|WORST|SUM)|TRACECACHE|TRACEVERIFY' "$LOG" \
+	| sed -E 's/^.*((PROF(OVERHEAD|LOAD| n=|WORST|SUM)|TRACECACHE|TRACEVERIFY).*)$/\1/' \
 	| tr -d '\r' > "$ROOT/$OUT/prof.txt" || true
 cat "$ROOT/$OUT/prof.txt"
 STATUS="$(cat "$ROOT/$OUT/run.status" 2>/dev/null || true)"
@@ -191,5 +195,14 @@ if grep -aq 'UTW_PROF FAIL:' "$LOG"; then
 	fail "$PROF_LINE"
 fi
 grep -aq 'PROFSUM ' "$LOG" || { printf 'UTW_PROF FAIL: summary_missing\n'; fail "PROFSUM line missing"; }
+if [ "$TRACE_VERIFY" = 1 ]; then
+	VERIFY_LINE="$(grep -a 'TRACEVERIFY traces=' "$LOG" | tail -n 1 | tr -d '\r')"
+	[ -n "$VERIFY_LINE" ] || { printf 'UTW_PROF FAIL: trace_verify_summary_missing\n'; fail "TRACEVERIFY summary line missing"; }
+	if printf '%s\n' "$VERIFY_LINE" | grep -Eq 'mismatches=[1-9][0-9]*'; then
+		printf 'UTW_PROF FAIL: trace_verify_mismatch\n'
+		fail "TRACEVERIFY reported a mismatch"
+	fi
+	printf '%s\n' "$VERIFY_LINE" | grep -Eq 'mismatches=0' || { printf 'UTW_PROF FAIL: trace_verify_summary_invalid\n'; fail "TRACEVERIFY mismatch count missing"; }
+fi
 grep -aq 'UTW_PROF PASS' "$LOG" || { printf 'UTW_PROF FAIL: pass_line_missing\n'; fail "UTW_PROF PASS line missing"; }
 echo "UTW_PROF PASS"

@@ -587,6 +587,9 @@ void UEditorEngine::bspBuild
 )
 {
 	guard(UEditorEngine::bspBuild);
+#ifdef PLATFORM_WII
+	Model->ClearWiiCollisionCache();
+#endif
 	INT OriginalPolys = Model->Polys->Element.Num();
 
 	// Empty the model's tables.
@@ -1033,6 +1036,9 @@ void CleanupNodes( UModel *Model, INT iNode, INT iParent )
 void UEditorEngine::bspCleanup( UModel *Model )
 {
 	guard(UEditorEngine::bspCleanup);
+#ifdef PLATFORM_WII
+	Model->ClearWiiCollisionCache();
+#endif
 	if( Model->Nodes.Num() > 0 ) 
 		CleanupNodes( Model, 0, INDEX_NONE );
 	unguard;
@@ -1745,6 +1751,9 @@ int UEditorEngine::bspBrushCSG
 )
 {
 	guard(UEditorEngine::bspBrushCSG);
+#ifdef PLATFORM_WII
+	Model->ClearWiiCollisionCache();
+#endif
 	DWORD NotPolyFlags = 0;
 	INT NumPolysFromBrush=0,i,j,ReallyBig;
 	TCHAR* Descr;
@@ -2471,6 +2480,9 @@ void MergeNearPoints( UModel *Model, FLOAT Dist )
 void UEditorEngine::bspOptGeom( UModel *Model )
 {
 	guard(UEditorEngine::bspOptGeom);
+#ifdef PLATFORM_WII
+	Model->ClearWiiCollisionCache();
+#endif
 	FPointVertList PointVerts;
 	INT i;
 
@@ -2637,6 +2649,9 @@ void TagReferencedNodes( UModel *Model, INT *NodeRef, INT *PolyRef, INT iNode )
 void UEditorEngine::bspRefresh( UModel *Model, int NoRemapSurfs )
 {
 	guard(UEditorEngine::bspRefresh);
+#ifdef PLATFORM_WII
+	Model->ClearWiiCollisionCache();
+#endif
 
 	FMemMark Mark(GMem);
 	INT *VectorRef, *PointRef, *NodeRef, *PolyRef, i;

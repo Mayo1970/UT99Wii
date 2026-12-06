@@ -7,6 +7,223 @@
 =============================================================================*/
 
 #include "EnginePrivate.h"
+#ifdef WII_PROFILE
+#include "FWiiProfile.h"
+#endif
+
+#ifdef PLATFORM_WII
+struct FWiiCollisionLeafCache
+{
+	INT CollisionBound;
+	INT NumHulls;
+	INT NumEdges;
+	FBox Box;
+	FPlane* Hulls;
+	INT* Flags;
+	INT* Items;
+	FPlane* Edges;
+};
+
+#ifdef WII_PROFILE
+static DWORD WiiCollisionLeafCacheBytes( const FWiiCollisionLeafCache* Cache )
+{
+	return sizeof(FWiiCollisionLeafCache)
+		+ Cache->NumHulls * (sizeof(FPlane) + 2*sizeof(INT))
+		+ Cache->NumEdges * sizeof(FPlane);
+}
+#endif
+
+#if defined(__GNUC__)
+__attribute__((noinline))
+#endif
+static FPlane WiiMakeConvolutionPlane( const FPlane& Hull1, const FPlane& Hull2, const FVector& Axis )
+{
+	FVector I,D;
+	FIntersectPlanes2( I, D, Hull1, Hull2 );
+	FVector A = (Axis ^ D).UnsafeNormal();
+	if( (Hull1 | A) < 0.0 )
+		A *= -1.0;
+	return FPlane(I,A);
+}
+
+static INT WiiCountConvolutionEdges( const FPlane* Hulls, const INT* Flags, INT NumHulls )
+{
+	INT NumEdges = 0;
+	for( INT i=0; i<NumHulls; i++ )
+	{
+		for( INT j=0; j<i; j++ )
+		{
+			INT Or2 = Flags[i] | Flags[j];
+			if( (Or2 & 0x03) == 0x03 )
+			{
+				FVector C1 = FVector(1,0,0)^Hulls[i];
+				FVector C2 = FVector(1,0,0)^Hulls[j];
+				if( (C1 | C2) > 0.001 ) ++NumEdges;
+			}
+			if( (Or2 & 0x0c) == 0x0c )
+			{
+				FVector C1 = FVector(0,1,0)^Hulls[i];
+				FVector C2 = FVector(0,1,0)^Hulls[j];
+				if( (C1 | C2) > 0.001 ) ++NumEdges;
+			}
+			if( (Or2 & 0x30) == 0x30 )
+			{
+				FVector C1 = FVector(0,0,1)^Hulls[i];
+				FVector C2 = FVector(0,0,1)^Hulls[j];
+				if( (C1 | C2) > 0.001 ) ++NumEdges;
+			}
+		}
+	}
+	return NumEdges;
+}
+
+static FWiiCollisionLeafCache* WiiBuildCollisionLeafCache( UModel& Model, INT NodeIndex )
+{
+	const FBspNode& Node = Model.Nodes(NodeIndex);
+	INT CollisionBound = Node.iCollisionBound;
+	const INT* HullNodes = &Model.LeafHulls(CollisionBound);
+	FPlane LocalHulls[64];
+	INT LocalFlags[64];
+	INT LocalItems[64];
+	INT NumHulls = 0;
+	for( ; NumHulls<ARRAY_COUNT(LocalHulls) && HullNodes[NumHulls]!=INDEX_NONE; NumHulls++ )
+	{
+		FPlane& Hull = LocalHulls[NumHulls];
+		Hull = Model.Nodes(HullNodes[NumHulls] & ~0x40000000).Plane;
+		if( HullNodes[NumHulls] & 0x40000000 )
+			Hull = Hull.Flip();
+		LocalItems[NumHulls] = HullNodes[NumHulls] & ~0x40000000;
+		LocalFlags[NumHulls]
+		= 	((Hull.X < 0.0) ? 0x01 : (Hull.X > 0.0) ? 0x02 : 0)
+		| 	((Hull.Y < 0.0) ? 0x04 : (Hull.Y > 0.0) ? 0x08 : 0)
+		| 	((Hull.Z < 0.0) ? 0x10 : (Hull.Z > 0.0) ? 0x20 : 0);
+	}
+	INT NumEdges = WiiCountConvolutionEdges( LocalHulls, LocalFlags, NumHulls );
+	DWORD AllocBytes = sizeof(FWiiCollisionLeafCache)
+		+ NumHulls * (sizeof(FPlane) + 2*sizeof(INT))
+		+ NumEdges * sizeof(FPlane);
+	BYTE* Block = (BYTE*)appMalloc( AllocBytes, TEXT("WiiBspHullCache") );
+	if( !Block )
+		return NULL;
+	FWiiCollisionLeafCache* Cache = (FWiiCollisionLeafCache*)Block;
+	Cache->CollisionBound = CollisionBound;
+	Cache->NumHulls = NumHulls;
+	Cache->NumEdges = NumEdges;
+	Cache->Box = FBox(0);
+	BYTE* Data = Block + sizeof(FWiiCollisionLeafCache);
+	Cache->Hulls = (FPlane*)Data;
+	Data += NumHulls * sizeof(FPlane);
+	Cache->Flags = (INT*)Data;
+	Data += NumHulls * sizeof(INT);
+	Cache->Items = (INT*)Data;
+	Data += NumHulls * sizeof(INT);
+	Cache->Edges = (FPlane*)Data;
+
+	for( INT i=0; i<NumHulls; i++ )
+	{
+		Cache->Hulls[i] = LocalHulls[i];
+		Cache->Flags[i] = LocalFlags[i];
+		Cache->Items[i] = LocalItems[i];
+	}
+	const FLOAT* Temp = (FLOAT*)&Model.LeafHulls(CollisionBound + NumHulls + 1);
+	Cache->Box.Min.X = Temp[0]; Cache->Box.Min.Y = Temp[1]; Cache->Box.Min.Z = Temp[2];
+	Cache->Box.Max.X = Temp[3]; Cache->Box.Max.Y = Temp[4]; Cache->Box.Max.Z = Temp[5];
+
+	INT EdgeIndex = 0;
+	for( INT i=0; i<NumHulls; i++ )
+	{
+		for( INT j=0; j<i; j++ )
+		{
+			INT Or2 = Cache->Flags[i] | Cache->Flags[j];
+#define WII_CACHE_EDGE(a,b,c,mask) \
+			if( (Or2 & (mask)) == (mask) ) \
+			{ \
+				FVector C1 = FVector(a,b,c)^Cache->Hulls[i]; \
+				FVector C2 = FVector(a,b,c)^Cache->Hulls[j]; \
+				if( (C1 | C2) > 0.001 ) \
+					Cache->Edges[EdgeIndex++] = WiiMakeConvolutionPlane( Cache->Hulls[i], Cache->Hulls[j], FVector(a,b,c) ); \
+			}
+			WII_CACHE_EDGE(1,0,0,0x03);
+			WII_CACHE_EDGE(0,1,0,0x0c);
+			WII_CACHE_EDGE(0,0,1,0x30);
+#undef WII_CACHE_EDGE
+		}
+	}
+	return Cache;
+}
+#endif
+
+#ifdef PLATFORM_WII
+void UModel::ClearWiiCollisionCache()
+{
+	if( WiiCollisionCache )
+	{
+		for( INT i=0; i<WiiCollisionCacheSlotCount; i++ )
+			if( WiiCollisionCache[i] )
+				appFree( WiiCollisionCache[i] );
+		appFree( WiiCollisionCache );
+	}
+	WiiCollisionCache = NULL;
+	WiiCollisionCacheSlotCount = 0;
+#ifdef WII_PROFILE
+	WiiCollisionCacheBytes = 0;
+	WiiCollisionCacheLeaves = 0;
+	WiiCollisionCacheHulls = 0;
+	WiiCollisionCacheEdges = 0;
+#endif
+}
+
+static FWiiCollisionLeafCache* WiiGetCollisionLeafCache( UModel& Model, INT NodeIndex )
+{
+	if( NodeIndex<0 || NodeIndex>=Model.Nodes.Num() )
+		return NULL;
+	INT CollisionBound = Model.Nodes(NodeIndex).iCollisionBound;
+	if( CollisionBound<0 || CollisionBound>=Model.LeafHulls.Num() )
+		return NULL;
+	if( Model.WiiCollisionCache && Model.WiiCollisionCacheSlotCount!=Model.LeafHulls.Num() )
+		Model.ClearWiiCollisionCache();
+	if( !Model.WiiCollisionCache )
+	{
+		DWORD TableBytes = Model.LeafHulls.Num() * sizeof(FWiiCollisionLeafCache*);
+		Model.WiiCollisionCache = (FWiiCollisionLeafCache**)appMalloc( TableBytes, TEXT("WiiBspHullCacheIndex") );
+		if( !Model.WiiCollisionCache )
+			return NULL;
+		appMemzero( Model.WiiCollisionCache, TableBytes );
+		Model.WiiCollisionCacheSlotCount = Model.LeafHulls.Num();
+#ifdef WII_PROFILE
+		Model.WiiCollisionCacheBytes = TableBytes;
+#endif
+	}
+	FWiiCollisionLeafCache* Cache = Model.WiiCollisionCache[CollisionBound];
+	if( Cache && Cache->CollisionBound!=CollisionBound )
+	{
+#ifdef WII_PROFILE
+		Model.WiiCollisionCacheBytes -= WiiCollisionLeafCacheBytes(Cache);
+		--Model.WiiCollisionCacheLeaves;
+		Model.WiiCollisionCacheHulls -= Cache->NumHulls;
+		Model.WiiCollisionCacheEdges -= Cache->NumEdges;
+#endif
+		appFree( Cache );
+		Model.WiiCollisionCache[CollisionBound] = NULL;
+		Cache = NULL;
+	}
+	if( !Cache )
+	{
+		Cache = WiiBuildCollisionLeafCache( Model, NodeIndex );
+		if( Cache )
+		{
+			Model.WiiCollisionCache[CollisionBound] = Cache;
+#ifdef WII_PROFILE
+			Model.WiiCollisionCacheBytes += WiiCollisionLeafCacheBytes(Cache);
+			++Model.WiiCollisionCacheLeaves;
+			Model.WiiCollisionCacheHulls += Cache->NumHulls;
+			Model.WiiCollisionCacheEdges += Cache->NumEdges;
+#endif
+		}
+	}
+	return Cache;
+}
+#endif
 
 /*---------------------------------------------------------------------------------------
    Primitive bounding boxes.
@@ -74,6 +291,9 @@ struct FBoxCheckInfo
 	AActor*			Owner;
 	FCoords			Coords;
 	FVector			Extent;
+	#ifdef PLATFORM_WII
+	FVector			ExpandedExtent;
+	#endif
 	DWORD			ExtraFlags;
 	INT				NumHulls;
 	FVector			LocalHit;
@@ -81,9 +301,22 @@ struct FBoxCheckInfo
 	FLOAT			T0,T1;
 
 	// Hull info.
+#ifdef PLATFORM_WII
+	FPlane			HullStorage[64];
+	INT				FlagStorage[64];
+	INT				ItemStorage[64];
+	const FPlane*	Hulls;
+	const INT*		Flags;
+	const INT*		HullItems;
+#else
 	FPlane			Hulls[64];
 	INT				Flags[64];
+#endif
 	const INT		*HullNodes;
+#ifdef PLATFORM_WII
+	FWiiCollisionLeafCache* CachedLeaf;
+	UBOOL			UseWiiCache;
+#endif
 
 	// Constructor.
 	FBoxCheckInfo
@@ -93,14 +326,27 @@ struct FBoxCheckInfo
 		AActor*			InOwner,
 		FVector			InExtent,
 		DWORD			InExtraFlags
+#ifdef PLATFORM_WII
+		, UBOOL			InUseWiiCache=1
+#endif
 	)
 	:	Hit				(InHit)
 	,	Model			(InModel)
 	,	Owner			(InOwner)
 	,	Coords			(Owner ? Owner->ToWorld() : GMath.UnitCoords)
 	,	Extent			(InExtent)
+#ifdef PLATFORM_WII
+	,	ExpandedExtent	(InExtent*1.1)
+#endif
 	,	ExtraFlags		(InExtraFlags)
 	,	Box				(0)
+#ifdef PLATFORM_WII
+	,	Hulls			(HullStorage)
+	,	Flags			(FlagStorage)
+	,	HullItems		(ItemStorage)
+	,	CachedLeaf		(NULL)
+	,	UseWiiCache		(InUseWiiCache)
+#endif
 	{}
 
 	// Functions.
@@ -112,18 +358,33 @@ struct FBoxCheckInfo
 #else
 		HullNodes = &Model.LeafHulls( Node.iCollisionBound );
 #endif
+#ifdef PLATFORM_WII
+		for( NumHulls=0; HullNodes[NumHulls]!=INDEX_NONE && NumHulls<ARRAY_COUNT(HullStorage); NumHulls++ )
+#else
 		for( NumHulls=0; HullNodes[NumHulls]!=INDEX_NONE && NumHulls<ARRAY_COUNT(Hulls); NumHulls++ )
+#endif
 		{
+#ifdef PLATFORM_WII
+			FPlane& Hull = HullStorage[NumHulls];
+#else
 			FPlane& Hull = Hulls[NumHulls];
+#endif
 			Hull         = Model.Nodes(HullNodes[NumHulls] & ~0x40000000).Plane;
 			if( Owner )
 				Hull = Hull.TransformPlaneByOrtho( Coords );
 			if( HullNodes[NumHulls] & 0x40000000 )
 				Hull = Hull.Flip();
+#ifdef PLATFORM_WII
+			FlagStorage[NumHulls]
+#else
 			Flags[NumHulls]
+#endif
 			=	((Hull.X < 0.0) ? CV_XM : (Hull.X > 0.0) ? CV_XP : 0)
 			|	((Hull.Y < 0.0) ? CV_YM : (Hull.Y > 0.0) ? CV_YP : 0)
 			|	((Hull.Z < 0.0) ? CV_ZM : (Hull.Z > 0.0) ? CV_ZP : 0);
+#ifdef PLATFORM_WII
+			ItemStorage[NumHulls] = HullNodes[NumHulls] & ~0x40000000;
+#endif
 		}
 
 		// Get precomputed maxima.
@@ -135,6 +396,30 @@ struct FBoxCheckInfo
 		Box.Min.X = Temp[0]; Box.Min.Y = Temp[1]; Box.Min.Z = Temp[2];
 		Box.Max.X = Temp[3]; Box.Max.Y = Temp[4]; Box.Max.Z = Temp[5];
 	}
+#ifdef PLATFORM_WII
+	void SetupHulls( const FBspNode& Node, INT NodeIndex )
+	{
+		CachedLeaf = NULL;
+		if( !Owner && UseWiiCache )
+			CachedLeaf = WiiGetCollisionLeafCache( Model, NodeIndex );
+		if( CachedLeaf )
+		{
+			NumHulls = CachedLeaf->NumHulls;
+			Hulls = CachedLeaf->Hulls;
+			Flags = CachedLeaf->Flags;
+			HullItems = CachedLeaf->Items;
+			HullNodes = NULL;
+			Box = CachedLeaf->Box;
+		}
+		else
+		{
+			Hulls = HullStorage;
+			Flags = FlagStorage;
+			HullItems = ItemStorage;
+			SetupHulls( Node );
+		}
+	}
+#endif
 	/*void NewSetupHulls( const FBspNode& Node )
 	{
 		FVert* Verts = &Model->Verts->Element( Node.iVertPool );
@@ -202,6 +487,103 @@ struct FBoxCheckInfo
 	unguardSlow; \
 }
 
+#ifdef PLATFORM_WII
+#define CLIP_WII_CACHED_PRIMITIVE \
+{ \
+	guardSlow(CLIP_WII_CACHED_PRIMITIVE); \
+	for( INT i=0; i<NumHulls; i++ ) \
+		if( !ClipTo( Hulls[i], HullItems[i] ) ) \
+			goto NoBlock; \
+	if \
+	(   !ClipTo( FPlane( 0.0, 0.0,-1.0,0.1-Box.Min.Z), INDEX_NONE ) \
+	||	!ClipTo( FPlane( 0.0, 0.0,+1.0,Box.Max.Z+0.1), INDEX_NONE ) \
+	||	!ClipTo( FPlane(-1.0, 0.0, 0.0,0.1-Box.Min.X), INDEX_NONE ) \
+	||	!ClipTo( FPlane(+1.0, 0.0, 0.0,Box.Max.X-0.1), INDEX_NONE ) \
+	||  !ClipTo( FPlane( 0.0,-1.0, 0.0,0.1-Box.Min.Y), INDEX_NONE ) \
+	||	!ClipTo( FPlane( 0.0,+1.0, 0.0,Box.Max.Y-0.1), INDEX_NONE ) ) \
+		goto NoBlock; \
+	for( INT i=0; i<CachedLeaf->NumEdges; i++ ) \
+		if( !ClipTo( CachedLeaf->Edges[i], INDEX_NONE ) ) \
+			goto NoBlock; \
+	unguardSlow; \
+}
+#endif
+
+#ifdef UT99WII_TRACE_VERIFY
+static DWORD GWiiTraceVerifyTraces = 0;
+static DWORD GWiiTraceVerifyPointChecks = 0;
+static DWORD GWiiTraceVerifyMismatches = 0;
+static UBOOL GWiiTraceVerifyPrinted = 0;
+
+static DWORD WiiTraceFloatBits( FLOAT Value )
+{
+	return *(DWORD*)&Value;
+}
+
+static UBOOL WiiTraceResultsEqual( UBOOL ResultA, const FCheckResult& A, UBOOL ResultB, const FCheckResult& B )
+{
+	return ResultA==ResultB
+		&& WiiTraceFloatBits(A.Time)==WiiTraceFloatBits(B.Time)
+		&& WiiTraceFloatBits(A.Normal.X)==WiiTraceFloatBits(B.Normal.X)
+		&& WiiTraceFloatBits(A.Normal.Y)==WiiTraceFloatBits(B.Normal.Y)
+		&& WiiTraceFloatBits(A.Normal.Z)==WiiTraceFloatBits(B.Normal.Z)
+		&& WiiTraceFloatBits(A.Location.X)==WiiTraceFloatBits(B.Location.X)
+		&& WiiTraceFloatBits(A.Location.Y)==WiiTraceFloatBits(B.Location.Y)
+		&& WiiTraceFloatBits(A.Location.Z)==WiiTraceFloatBits(B.Location.Z)
+		&& A.Item==B.Item;
+}
+
+static void WiiTraceVerifyPoint( FVector Point, FVector Extent, UBOOL ReferenceResult, const FCheckResult& Reference,
+	UBOOL CachedResult, const FCheckResult& Cached )
+{
+	++GWiiTraceVerifyPointChecks;
+	if( WiiTraceResultsEqual( ReferenceResult, Reference, CachedResult, Cached ) )
+		return;
+	++GWiiTraceVerifyMismatches;
+	if( GWiiTraceVerifyMismatches<=4 )
+		debugf( TEXT("TRACEVERIFY mismatch kind=pcheck point=(%.9g,%.9g,%.9g) extent=(%.9g,%.9g,%.9g) ret=%d/%d time=%08x/%08x normal=%08x,%08x,%08x/%08x,%08x,%08x location=%08x,%08x,%08x/%08x,%08x,%08x item=%d/%d"),
+			Point.X, Point.Y, Point.Z, Extent.X, Extent.Y, Extent.Z, ReferenceResult, CachedResult,
+			WiiTraceFloatBits(Reference.Time), WiiTraceFloatBits(Cached.Time),
+			WiiTraceFloatBits(Reference.Normal.X), WiiTraceFloatBits(Reference.Normal.Y), WiiTraceFloatBits(Reference.Normal.Z),
+			WiiTraceFloatBits(Cached.Normal.X), WiiTraceFloatBits(Cached.Normal.Y), WiiTraceFloatBits(Cached.Normal.Z),
+			WiiTraceFloatBits(Reference.Location.X), WiiTraceFloatBits(Reference.Location.Y), WiiTraceFloatBits(Reference.Location.Z),
+			WiiTraceFloatBits(Cached.Location.X), WiiTraceFloatBits(Cached.Location.Y), WiiTraceFloatBits(Cached.Location.Z),
+			Reference.Item, Cached.Item );
+}
+
+static void WiiTraceVerifyLine( FVector End, FVector Start, FVector Extent, UBOOL ReferenceResult, const FCheckResult& Reference,
+	UBOOL CachedResult, const FCheckResult& Cached )
+{
+	++GWiiTraceVerifyTraces;
+	if( WiiTraceResultsEqual( ReferenceResult, Reference, CachedResult, Cached ) )
+		return;
+	++GWiiTraceVerifyMismatches;
+	if( GWiiTraceVerifyMismatches<=4 )
+		debugf( TEXT("TRACEVERIFY mismatch kind=trace end=(%.9g,%.9g,%.9g) start=(%.9g,%.9g,%.9g) extent=(%.9g,%.9g,%.9g) ret=%d/%d time=%08x/%08x normal=%08x,%08x,%08x/%08x,%08x,%08x location=%08x,%08x,%08x/%08x,%08x,%08x item=%d/%d"),
+			End.X, End.Y, End.Z, Start.X, Start.Y, Start.Z, Extent.X, Extent.Y, Extent.Z, ReferenceResult, CachedResult,
+			WiiTraceFloatBits(Reference.Time), WiiTraceFloatBits(Cached.Time),
+			WiiTraceFloatBits(Reference.Normal.X), WiiTraceFloatBits(Reference.Normal.Y), WiiTraceFloatBits(Reference.Normal.Z),
+			WiiTraceFloatBits(Cached.Normal.X), WiiTraceFloatBits(Cached.Normal.Y), WiiTraceFloatBits(Cached.Normal.Z),
+			WiiTraceFloatBits(Reference.Location.X), WiiTraceFloatBits(Reference.Location.Y), WiiTraceFloatBits(Reference.Location.Z),
+			WiiTraceFloatBits(Cached.Location.X), WiiTraceFloatBits(Cached.Location.Y), WiiTraceFloatBits(Cached.Location.Z),
+			Reference.Item, Cached.Item );
+}
+
+void WiiTraceVerifyPrintSummary()
+{
+	if( GWiiTraceVerifyPrinted )
+		return;
+	debugf( TEXT("TRACEVERIFY traces=%u pchecks=%u mismatches=%u"),
+		GWiiTraceVerifyTraces, GWiiTraceVerifyPointChecks, GWiiTraceVerifyMismatches );
+	GWiiTraceVerifyPrinted = 1;
+}
+
+uint32_t WiiTraceVerifyMismatchCount()
+{
+	return GWiiTraceVerifyMismatches;
+}
+#endif
+
 /*---------------------------------------------------------------------------------------
    Primitive PointCheck.
 ---------------------------------------------------------------------------------------*/
@@ -224,8 +606,15 @@ struct FBoxPointCheckInfo : public FBoxCheckInfo
 		FVector				InPoint,
 		FVector				InExtent,
 		FLOAT				InExtraFlags
+#ifdef PLATFORM_WII
+		, UBOOL				InUseWiiCache=1
+#endif
 	)
-	:	FBoxCheckInfo	    (InHit, InModel, InOwner, InExtent, InExtraFlags)
+:	FBoxCheckInfo	    (InHit, InModel, InOwner, InExtent, InExtraFlags
+#ifdef PLATFORM_WII
+	,	InUseWiiCache
+#endif
+	)
 	,	BestDist			(100000)
 	,	Point				(InPoint)
 	{}
@@ -249,6 +638,10 @@ struct FBoxPointCheckInfo : public FBoxCheckInfo
 	}
 	UBOOL BoxPointCheck( INT iParent, INT iNode, UBOOL Outside )
 	{
+#ifdef PLATFORM_WII
+		if( !Owner && UseWiiCache )
+			return BoxPointCheckLevel( iParent, iNode, Outside );
+#endif
 		UBOOL Result = 1;
 		while( iNode != INDEX_NONE )
 		{
@@ -303,6 +696,50 @@ struct FBoxPointCheckInfo : public FBoxCheckInfo
 		NoBlock:;
 		return Result;
 	}
+#ifdef PLATFORM_WII
+	UBOOL BoxPointCheckLevel( INT iParent, INT iNode, UBOOL Outside )
+	{
+		UBOOL Result = 1;
+		while( iNode != INDEX_NONE )
+		{
+			const FBspNode& Node = Model.Nodes(iNode);
+			FPlane Plane = Node.Plane;
+			FLOAT PushOut = FBoxPushOut( Plane, ExpandedExtent );
+			FLOAT Dist = Plane.PlaneDot( Point );
+			if( Dist > -PushOut )
+#ifdef PLATFORM_DREAMCAST
+			if( !BoxPointCheckLevel( iNode, (INT)Node.iFront, Outside || Node.IsCsg(ExtraFlags) ) )
+#else
+			if( !BoxPointCheckLevel( iNode, Node.iFront, Outside || Node.IsCsg(ExtraFlags) ) )
+#endif
+				Result = 0;
+			iParent = iNode;
+#ifdef PLATFORM_DREAMCAST
+			iNode = (INT)Node.iBack;
+#else
+			iNode = Node.iBack;
+#endif
+			Outside = Outside && !Node.IsCsg(ExtraFlags);
+			if( Dist > PushOut )
+				goto NoBlock;
+		}
+#ifdef PLATFORM_DREAMCAST
+		if( !Outside && (INT)Model.Nodes(iParent).iCollisionBound!=INDEX_NONE )
+#else
+		if( !Outside && Model.Nodes(iParent).iCollisionBound!=INDEX_NONE )
+#endif
+		{
+			SetupHulls( Model.Nodes(iParent), iParent );
+			if( CachedLeaf )
+			{ CLIP_WII_CACHED_PRIMITIVE; }
+			else
+			{ CLIP_COLLISION_PRIMITIVE; }
+			Result = 0;
+		}
+		NoBlock:;
+		return Result;
+	}
+#endif
 };
 
 //
@@ -336,9 +773,29 @@ UBOOL UModel::PointCheck
 	{
 		if( Extent != FVector(0,0,0) )
 		{
+		#ifdef WII_PROFILE
+			++G_WiiProfile.BoxPointChecks;
+		#endif
 			// Perform expensive box convolution check.
+		#ifdef UT99WII_TRACE_VERIFY
+			if( !Owner )
+			{
+				FCheckResult ReferenceHit = Hit;
+				FCheckResult CachedHit = Hit;
+				FBoxPointCheckInfo ReferenceCheck( ReferenceHit, *this, Owner, Location, Extent, ExtraNodeFlags, 0 );
+				FBoxPointCheckInfo CachedCheck( CachedHit, *this, Owner, Location, Extent, ExtraNodeFlags, 1 );
+				UBOOL ReferenceOutside = ReferenceCheck.BoxPointCheck( 0, 0, Outside );
+				UBOOL CachedOutside = CachedCheck.BoxPointCheck( 0, 0, Outside );
+				WiiTraceVerifyPoint( Location, Extent, ReferenceOutside, ReferenceHit, CachedOutside, CachedHit );
+				Hit = CachedHit;
+				Outside = CachedOutside;
+			}
+			else
+		#endif
+			{
 			FBoxPointCheckInfo Check( Hit, *this, Owner, Location, Extent, ExtraNodeFlags );
 			Outside = Check.BoxPointCheck( 0, 0, Outside );
+			}
 			check(Hit.Actor==Owner);
 		}
 		else
@@ -521,8 +978,15 @@ struct FBoxLineCheckInfo : public FBoxCheckInfo
 		FVector			InStart,
 		FVector			InExtent,
 		DWORD			InExtraFlags
+#ifdef PLATFORM_WII
+		, UBOOL			InUseWiiCache=1
+#endif
 	)
-	:	FBoxCheckInfo	(Hit, InModel, InOwner, InExtent, InExtraFlags)
+:	FBoxCheckInfo	(Hit, InModel, InOwner, InExtent, InExtraFlags
+#ifdef PLATFORM_WII
+	,	InUseWiiCache
+#endif
+	)
 	,	End				(InEnd)
 	,	Start			(InStart)
 	,	Vector			(InEnd-InStart)
@@ -553,6 +1017,13 @@ struct FBoxLineCheckInfo : public FBoxCheckInfo
 	}
 	void BoxLineCheck( INT iParent, INT iNode, UBOOL IsFront, UBOOL Outside )
 	{
+#ifdef PLATFORM_WII
+		if( !Owner && UseWiiCache )
+		{
+			BoxLineCheckLevel( iParent, iNode, IsFront, Outside );
+			return;
+		}
+#endif
 		guardSlow(BoxLineCheck);
 		while( iNode != INDEX_NONE )
 		{
@@ -612,6 +1083,59 @@ struct FBoxLineCheckInfo : public FBoxCheckInfo
 		}
 		unguardSlow;
 	}
+#ifdef PLATFORM_WII
+	void BoxLineCheckLevel( INT iParent, INT iNode, UBOOL IsFront, UBOOL Outside )
+	{
+		while( iNode != INDEX_NONE )
+		{
+			const FBspNode& Node = Model.Nodes(iNode);
+			FPlane Plane = Node.Plane;
+			FLOAT D0 = Plane.PlaneDot(Start);
+			FLOAT D1 = Plane.PlaneDot(End);
+			FLOAT PushOut = FBoxPushOut( Plane, ExpandedExtent );
+			UBOOL Use[2] = {D0<=PushOut || D1<=PushOut, D0>=-PushOut || D1>=-PushOut};
+			UBOOL FrontFirst = D0 >= D1;
+			// Upstream also walks the near side when the box stays beyond PushOut on the far side.
+			if( Use[FrontFirst] )
+				BoxLineCheckLevel( iNode, Node.iChild[FrontFirst], FrontFirst, Node.ChildOutside(FrontFirst, Outside) );
+			if( !Use[1-FrontFirst] )
+				return;
+			iParent = iNode;
+#ifdef PLATFORM_DREAMCAST
+			iNode = (INT)Node.iChild[1-FrontFirst];
+#else
+			iNode = Node.iChild[1-FrontFirst];
+#endif
+			Outside = Node.ChildOutside(1-FrontFirst, Outside);
+			IsFront = !FrontFirst;
+		}
+		const FBspNode& Parent = Model.Nodes(iParent);
+#ifdef PLATFORM_DREAMCAST
+		if( Outside==0 && (INT)Parent.iCollisionBound!=INDEX_NONE )
+#else
+		if( Outside==0 && Parent.iCollisionBound!=INDEX_NONE )
+#endif
+		{
+			SetupHulls( Parent, iParent );
+			T0 = -1.0;
+			T1 = Hit.Time;
+			LocalHit = FVector(0,0,0);
+			if( CachedLeaf )
+			{ CLIP_WII_CACHED_PRIMITIVE; }
+			else
+			{ CLIP_COLLISION_PRIMITIVE; }
+			if( T0>-1.0 && T0<T1 && T1>0.0 )
+			{
+				Hit.Time = T0;
+				Hit.Normal = LocalHit;
+				Hit.Actor = Owner;
+				Hit.Primitive = &Model;
+				DidHit = 1;
+			}
+			NoBlock:;
+		}
+	}
+#endif
 };
 
 //
@@ -662,8 +1186,39 @@ UBOOL UModel::LineCheck
 		}
 		else
 		{
+		#ifdef WII_PROFILE
+			++G_WiiProfile.BoxTraces;
+		#endif
 			// Perform expensive box convolution trace.
 			Hit.Time = 2.0;
+		#ifdef UT99WII_TRACE_VERIFY
+			if( !Owner )
+			{
+				FCheckResult ReferenceHit = Hit;
+				FCheckResult CachedHit = Hit;
+				FBoxLineCheckInfo ReferenceTrace( ReferenceHit, *this, Owner, End, Start, Extent, ExtraNodeFlags, 0 );
+				ReferenceTrace.BoxLineCheck( 0, 0, 0, RootOutside );
+				UBOOL ReferenceResult = 1;
+				if( ReferenceTrace.DidHit )
+				{
+					ReferenceHit.Time = Clamp( ReferenceHit.Time - ::Max(0.1f, 0.1f/ReferenceTrace.Dist), 0.f, 1.f );
+					ReferenceHit.Location = Start + (End-Start) * ReferenceHit.Time;
+					ReferenceResult = ReferenceHit.Time==1.0;
+				}
+				FBoxLineCheckInfo CachedTrace( CachedHit, *this, Owner, End, Start, Extent, ExtraNodeFlags, 1 );
+				CachedTrace.BoxLineCheck( 0, 0, 0, RootOutside );
+				UBOOL CachedResult = 1;
+				if( CachedTrace.DidHit )
+				{
+					CachedHit.Time = Clamp( CachedHit.Time - ::Max(0.1f, 0.1f/CachedTrace.Dist), 0.f, 1.f );
+					CachedHit.Location = Start + (End-Start) * CachedHit.Time;
+					CachedResult = CachedHit.Time==1.0;
+				}
+				WiiTraceVerifyLine( End, Start, Extent, ReferenceResult, ReferenceHit, CachedResult, CachedHit );
+				Hit = CachedHit;
+				return CachedResult;
+			}
+		#endif
 			FBoxLineCheckInfo Trace( Hit, *this, Owner, End, Start, Extent, ExtraNodeFlags );
 			Trace.BoxLineCheck( 0, 0, 0, RootOutside );
 

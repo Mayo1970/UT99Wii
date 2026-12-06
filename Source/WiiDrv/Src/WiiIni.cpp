@@ -20,8 +20,9 @@ struct FWiiForcedIniKey
 	const char* Key;
 };
 
-static const FWiiForcedIniKey GForcedIniKeys[] = { { 0, NULL, NULL } };
-static const size_t GForcedIniKeyCount = 0;
+// Version 2: SafeArea 0 cut the HUD on real TVs, and no menu could change it.
+static const FWiiForcedIniKey GForcedIniKeys[] = { { 2, "WiiDrv.WiiClient", "SafeArea" } };
+static const size_t GForcedIniKeyCount = ARRAY_COUNT(GForcedIniKeys);
 
 static UBOOL FileExists( const char* Filename )
 {

@@ -16,4 +16,9 @@ char* WiiXmpStrdup( const char* Text );
 #define free WiiXmpFree
 #define strdup WiiXmpStrdup
 
+// The loaders keep 16-bit samples little-endian unless this is set; the Wii plays them as noise.
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__==__ORDER_BIG_ENDIAN__ && !defined(WORDS_BIGENDIAN)
+#define WORDS_BIGENDIAN 1
+#endif
+
 #endif

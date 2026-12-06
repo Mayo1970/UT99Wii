@@ -1039,7 +1039,8 @@ void WiiInputUpdate( UEngine* Engine, UWiiViewport* Viewport, UBOOL Reset )
 		FLOAT CursorX = MouseX*380.f*DeltaTime/MouseScale;
 		FLOAT CursorY = MouseY*380.f*DeltaTime/MouseScale;
 		if( CursorX!=0.f ) WiiInputEvent( Engine, Viewport, IK_MouseX, IST_Axis, CursorX );
-		if( CursorY!=0.f ) WiiInputEvent( Engine, Viewport, IK_MouseY, IST_Axis, -CursorY );
+		// Stick up is +Y, and UWindow moves the cursor up on a positive delta.
+		if( CursorY!=0.f ) WiiInputEvent( Engine, Viewport, IK_MouseY, IST_Axis, CursorY );
 	}
 	else
 		GLastIRValid = 0;

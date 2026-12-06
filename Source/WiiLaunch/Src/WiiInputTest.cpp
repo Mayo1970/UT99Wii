@@ -142,6 +142,7 @@ static INT GInputTestStageStartYaw = 0;
 static INT GInputTestStageStartPitch = 0;
 static INT GInputTestIRBaseYaw = 0;
 static FLOAT GInputTestMenuMouseX = 0.f;
+static FLOAT GInputTestMenuMouseY = 0.f;
 static UBOOL GInputTestInvertBefore = 0;
 static INT GInputTestUSBRepeatLength = 0;
 
@@ -507,7 +508,10 @@ static void WiiInputTestConfigureStage( UEngine* Engine, EWiiInputTestStage Stag
 		GInputTestStageStartPitch = Actor->ViewRotation.Pitch;
 		if( Stage==INPUT_IR_CENTER || Stage==INPUT_IR_RIGHT ) GInputTestIRBaseYaw = Actor->ViewRotation.Yaw;
 		if( Stage==INPUT_MENU_SWEEP || Stage==INPUT_MENU_GC_STICK )
+		{
 			GInputTestMenuMouseX = WiiInputTestConsoleFloat(WiiInputTestViewport(Engine)->Console,TEXT("MouseX"));
+			GInputTestMenuMouseY = WiiInputTestConsoleFloat(WiiInputTestViewport(Engine)->Console,TEXT("MouseY"));
+		}
 	}
 
 	switch( Stage )
@@ -616,6 +620,7 @@ static void WiiInputTestConfigureStage( UEngine* Engine, EWiiInputTestStage Stag
 			GInputTestRaw.Wiimote[0].IRY = 240.f;
 			WiiInputTestSetPad(0,0);
 			GInputTestRaw.PAD[0].SubStickX = 64;
+			GInputTestRaw.PAD[0].SubStickY = -64;
 			break;
 		case INPUT_MENU_REBIND:
 		case INPUT_MENU_REBIND_END:
@@ -868,8 +873,9 @@ static void WiiInputTestCheckStage( UEngine* Engine, EWiiInputTestStage Stage )
 		case INPUT_MENU_GC_STICK:
 			Name = "GameCube stick moves menu cursor";
 			Passed = Viewport && Viewport->Console && WiiInputTestWasSent(IK_MouseX,IST_Axis) && WiiInputTestLastDelta(IK_MouseX,IST_Axis)>0.f
-				&& WiiInputTestConsoleFloat(Viewport->Console,TEXT("MouseX"))>GInputTestMenuMouseX;
-			Detail = "GameCube stick did not move the cursor";
+				&& WiiInputTestConsoleFloat(Viewport->Console,TEXT("MouseX"))>GInputTestMenuMouseX
+				&& WiiInputTestLastDelta(IK_MouseY,IST_Axis)<0.f && WiiInputTestConsoleFloat(Viewport->Console,TEXT("MouseY"))>GInputTestMenuMouseY;
+			Detail = "GameCube stick down-right did not move the cursor down and right";
 			break;
 		case INPUT_MENU_REBIND:
 			Name = "rebind page gets the game key";

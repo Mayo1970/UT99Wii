@@ -18,7 +18,7 @@ void UWiiClient::StaticConstructor()
 	new(GetClass(),TEXT("SafeArea"),RF_Public)UIntProperty(CPP_PROPERTY(SafeArea),TEXT("Video"),CPF_Config);
 	// Defaults go on the class default object: a C++ constructor would overwrite the ini values.
 	UseVSync = FIRST_BITFIELD;
-	SafeArea = 0;
+	SafeArea = 5;
 	unguard;
 }
 

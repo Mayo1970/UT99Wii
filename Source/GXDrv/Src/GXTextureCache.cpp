@@ -152,6 +152,8 @@ FGXTextureCache::FGXTextureCache()
 , WarnedDefault(0)
 , FlushCallback(NULL)
 , FlushContext(NULL)
+, KeepSourceCallback(NULL)
+, KeepSourceContext(NULL)
 {
 	appMemzero( &Stats, sizeof(Stats) );
 	for( INT i=0; i<TexMapCount; ++i )
@@ -252,6 +254,12 @@ void FGXTextureCache::SetFlushCallback( FGXTextureCacheFlushCallback Callback, v
 {
 	FlushCallback = Callback;
 	FlushContext = Context;
+}
+
+void FGXTextureCache::SetKeepSourceCallback( FGXTextureCacheKeepSourceCallback Callback, void* Context )
+{
+	KeepSourceCallback = Callback;
+	KeepSourceContext = Context;
 }
 
 void FGXTextureCache::FlushPending()
@@ -680,9 +688,16 @@ UBOOL FGXTextureCache::UploadTexture( FEntry* Entry, FTextureInfo& Info, EGXText
 			break;
 		}
 	}
+	// Pawn skins are evicted in play; reloading their mips from SD stalls a frame by about 50 ms per bot.
+	UBOOL KeepSource = Info.Texture && Info.Texture->LODSet==LODSET_Skin && KeepSourceCallback && KeepSourceCallback( Info.Texture, KeepSourceContext );
 	for( INT i=0; i<MipCount; ++i )
 		if( LoadedHere[i] && !Info.bRealtime )
 		{
+			if( KeepSource )
+			{
+				Stats.SkinSourceBytes += ((FMipmap*)Info.Mips[i])->DataArray.Num();
+				continue;
+			}
 			((FMipmap*)Info.Mips[i])->DataArray.Unload();
 			Info.Mips[i]->DataPtr = NULL;
 		}
@@ -1026,8 +1041,9 @@ void FGXTextureCache::GetStatsLine( TCHAR* Result ) const
 {
 	if( !Result )
 		return;
-	appSprintf( Result, TEXT("entries=%d bytes_used=%u peak_bytes=%u uploads=%u light_uploads=%u fog_uploads=%u realtime_reuploads=%u evictions=%u gpu_syncs=%u frame_bytes_touched_peak=%u tlut_loads=%u tlut_uploads=%u realtime_skips=%u"),
+	appSprintf( Result, TEXT("entries=%d bytes_used=%u peak_bytes=%u uploads=%u light_uploads=%u fog_uploads=%u realtime_reuploads=%u evictions=%u gpu_syncs=%u frame_bytes_touched_peak=%u tlut_loads=%u tlut_uploads=%u realtime_skips=%u skin_source_bytes=%u"),
 		Stats.Entries, (unsigned)Stats.BytesUsed, (unsigned)Stats.PeakBytes, (unsigned)Stats.Uploads,
 		(unsigned)Stats.LightUploads, (unsigned)Stats.FogUploads, (unsigned)Stats.RealtimeReuploads, (unsigned)Stats.Evictions,
-		(unsigned)Stats.GPUSyncs, (unsigned)Stats.FrameBytesTouchedPeak, (unsigned)Stats.TLUTLoads, (unsigned)Stats.TLUTUploads, (unsigned)Stats.RealtimeSkips );
+		(unsigned)Stats.GPUSyncs, (unsigned)Stats.FrameBytesTouchedPeak, (unsigned)Stats.TLUTLoads, (unsigned)Stats.TLUTUploads, (unsigned)Stats.RealtimeSkips,
+		(unsigned)Stats.SkinSourceBytes );
 }

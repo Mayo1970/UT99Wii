@@ -43,6 +43,23 @@ public:
 	void GetTextureCacheStatsLine( TCHAR* Result ) const;
 
 private:
+#ifdef PLATFORM_WII
+	struct FWiiDynamicTextureEntry
+	{
+		INT Index;
+		UTexture* Texture;
+	};
+	static void QueueDynamicTexture( UObject* Object );
+	static FWiiDynamicTextureEntry WiiDynamicTextures[64];
+	static INT WiiDynamicTextureHead;
+	static INT WiiDynamicTextureCount;
+#ifdef WII_PROFILE
+	static INT WiiDynamicTexturesQueued;
+	static INT WiiDynamicTexturesDone;
+	static INT WiiDynamicTexturesInvalid;
+	static INT WiiDynamicTexturesDropped;
+#endif
+#endif
 	BITFIELD UsePrecache;
 	INT Width;
 	INT Height;

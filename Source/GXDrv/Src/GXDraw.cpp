@@ -601,6 +601,31 @@ void UGXRenderDevice::Lock( FPlane FlashScale, FPlane FlashFog, FPlane ScreenCle
 		GState.ColorMod = FPlane( FlashFog.X, FlashFog.Y, FlashFog.Z, 1.f-Min(FlashScale.X*2.f,1.f) );
 	else
 		GState.ColorMod = FPlane( 0.f, 0.f, 0.f, 0.f );
+#ifdef PLATFORM_WII
+	while( WiiDynamicTextureCount>0 )
+	{
+		FWiiDynamicTextureEntry Entry = WiiDynamicTextures[WiiDynamicTextureHead];
+		WiiDynamicTextureHead = (WiiDynamicTextureHead+1)&63;
+		--WiiDynamicTextureCount;
+		if( UObject::GetIndexedObject(Entry.Index)!=Entry.Texture )
+		{
+#ifdef WII_PROFILE
+			++WiiDynamicTexturesInvalid;
+#endif
+			continue;
+		}
+		UTexture* Tex = Entry.Texture;
+		FTextureInfo T;
+		Tex->Lock( T, 0.0, -1, this );
+		TextureCache.BeginDraw();
+		TextureCache.Bind( GXMAP_Base, T, Tex->PolyFlags & (PF_Masked|PF_NoSmooth) );
+		Tex->Unlock( T );
+#ifdef WII_PROFILE
+		++WiiDynamicTexturesDone;
+#endif
+		break;
+	}
+#endif
 	// The present and the frame begin change GX state behind the cache.
 	InvalidateState();
 	SetFixedState();

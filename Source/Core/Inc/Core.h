@@ -77,6 +77,9 @@ enum ENoInit {E_NoInit = 0};
 
 // Objects.
 class	UObject;
+#ifdef PLATFORM_WII
+CORE_API extern void (*GWiiDynamicLoadNotify)( UObject* Object );
+#endif
 class		UExporter;
 class		UFactory;
 class		UField;

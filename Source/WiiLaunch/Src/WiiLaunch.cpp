@@ -487,7 +487,7 @@ static const TCHAR* RunWiiDrvSelfTests( FFileManagerWii& FileManager )
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("NetworkDevice"),TEXT("IpDrv.TcpNetDriver")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("Console"),TEXT("UTMenu.UTConsole")) ||
 		!WiiTestConfigEquals(TEXT("WiiDrv.WiiClient"),TEXT("UseVSync"),TEXT("True")) ||
-		!WiiTestConfigEquals(TEXT("WiiDrv.WiiClient"),TEXT("SafeArea"),TEXT("0")) ||
+		!WiiTestConfigEquals(TEXT("WiiDrv.WiiClient"),TEXT("SafeArea"),TEXT("5")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("GameEngine"),TEXT("Engine.GameEngine")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("Render"),TEXT("Render.Render")) ||
 		!WiiTestConfigEquals(TEXT("Engine.Engine"),TEXT("Input"),TEXT("Engine.Input")) ||

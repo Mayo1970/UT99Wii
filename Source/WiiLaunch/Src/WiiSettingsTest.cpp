@@ -38,8 +38,8 @@ UBOOL WiiSettingsTestRun()
 	Stage[strcspn(Stage,"\r\n")] = 0;
 	if( !strcmp(Stage,"a") )
 	{
-		if( !ReadInt(TEXT("WiiDrv.WiiClient"),TEXT("SafeArea"),0,TEXT("UnrealTournament.ini"))
-		|| !ReadInt(TEXT("UT99Wii"),TEXT("IniVersion"),1,TEXT("UnrealTournament.ini"))
+		if( !ReadInt(TEXT("WiiDrv.WiiClient"),TEXT("SafeArea"),5,TEXT("UnrealTournament.ini"))
+		|| !ReadInt(TEXT("UT99Wii"),TEXT("IniVersion"),2,TEXT("UnrealTournament.ini"))
 		|| !ReadInt(TEXT("UT99Wii"),TEXT("IniVersion"),1,TEXT("User.ini")) )
 			return 0;
 		GConfig->SetInt(TEXT("WiiDrv.WiiClient"),TEXT("SafeArea"),17,TEXT("UnrealTournament.ini"));
@@ -65,7 +65,7 @@ UBOOL WiiSettingsTestRun()
 	if( !strcmp(Stage,"d") )
 	{
 		if( !ReadString(TEXT("Engine.Engine"),TEXT("DefaultServerGame"),TEXT("Botpack.DeathMatchPlus"),TEXT("UnrealTournament.ini"))
-		|| !ReadInt(TEXT("UT99Wii"),TEXT("IniVersion"),1,TEXT("UnrealTournament.ini"))
+		|| !ReadInt(TEXT("UT99Wii"),TEXT("IniVersion"),2,TEXT("UnrealTournament.ini"))
 		|| !ReadString(TEXT("Engine.Input"),TEXT("F12"),TEXT("Button bFire | Fire"),TEXT("User.ini")) )
 			return 0;
 		printf( "UTW_SETTINGS phase_d defaults merged and binding kept\n" );

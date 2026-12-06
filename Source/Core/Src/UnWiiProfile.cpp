@@ -1,6 +1,7 @@
 #include "Core.h"
 #include "FWiiProfile.h"
 
+#include <stdio.h>
 #include <string.h>
 
 FWiiProfileCounters G_WiiProfile;
@@ -64,4 +65,36 @@ void FWiiProfileTexUploadScope::Commit( uint32_t Bytes )
 	G_WiiProfile.TexUploadCycles += Elapsed>Wait ? Elapsed-Wait : 0;
 	++G_WiiProfile.TexUploads;
 	G_WiiProfile.TexUploadBytes += Bytes;
+}
+
+extern "C" FILE* __real_fopen( const char* Path, const char* Mode );
+extern "C" size_t __real_fread( void* Ptr, size_t Size, size_t Num, FILE* Handle );
+extern "C" int __real_fseek( FILE* Handle, long Offset, int Whence );
+
+extern "C" FILE* __wrap_fopen( const char* Path, const char* Mode )
+{
+	DWORD Start = appCycles();
+	FILE* Handle = __real_fopen( Path, Mode );
+	G_WiiProfile.FileIOCycles += appCycles() - Start;
+	++G_WiiProfile.FileOpens;
+	return Handle;
+}
+
+extern "C" size_t __wrap_fread( void* Ptr, size_t Size, size_t Num, FILE* Handle )
+{
+	DWORD Start = appCycles();
+	size_t Ret = __real_fread( Ptr, Size, Num, Handle );
+	G_WiiProfile.FileIOCycles += appCycles() - Start;
+	++G_WiiProfile.FileReads;
+	G_WiiProfile.FileReadBytes += Size*Num;
+	return Ret;
+}
+
+extern "C" int __wrap_fseek( FILE* Handle, long Offset, int Whence )
+{
+	DWORD Start = appCycles();
+	int Ret = __real_fseek( Handle, Offset, Whence );
+	G_WiiProfile.FileIOCycles += appCycles() - Start;
+	++G_WiiProfile.FileSeeks;
+	return Ret;
 }

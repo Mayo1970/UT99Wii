@@ -171,14 +171,14 @@ if [ -s "$ROOT/$OUT/prof_samples.bin" ]; then
 	sh "$ROOT/tools/docker-make.sh" powerpc-eabi-nm -C -n --defined-only "$BUILD_OUT/WiiLaunch/UT99Wii.elf" > "$ROOT/$OUT/syms.txt" \
 		|| fail "cannot read ELF symbols"
 	MAIN_THREAD="$(grep -ao 'PROFSAMPLES count=[0-9]* main=[0-9a-f]*' "$ROOT/$OUT/dolphin.log" | sed 's/.*main=//' | head -n 1)"
-	(cd "$ROOT" && python3 tools/prof_report.py "$OUT/prof_samples.bin" "$OUT/syms.txt" "$OUT/cpu_profile.txt" $MAIN_THREAD) \
+	(cd "$ROOT" && python3 tools/prof_report.py "$OUT/prof_samples.bin" "$OUT/syms.txt" "$OUT/cpu_profile.txt" $MAIN_THREAD --spikes "$OUT/dolphin.log") \
 		|| fail "cannot write CPU profile"
 fi
 
 LOG="$ROOT/$OUT/dolphin.log"
 [ -f "$LOG" ] || fail "Dolphin log missing"
-grep -aE 'PROF(OVERHEAD|LOAD| n=|WORST|SUM)|TRACECACHE|TRACEVERIFY' "$LOG" \
-	| sed -E 's/^.*((PROF(OVERHEAD|LOAD| n=|WORST|SUM)|TRACECACHE|TRACEVERIFY).*)$/\1/' \
+grep -aE 'PROF(OVERHEAD|LOAD| n=|WORST|SUM|SPIKE|TEX|PRIME|SCRIPTTEX)|TRACECACHE|TRACEVERIFY' "$LOG" \
+	| sed -E 's/^.*((PROF(OVERHEAD|LOAD| n=|WORST|SUM|SPIKE|TEX|PRIME|SCRIPTTEX)|TRACECACHE|TRACEVERIFY).*)$/\1/' \
 	| tr -d '\r' > "$ROOT/$OUT/prof.txt" || true
 cat "$ROOT/$OUT/prof.txt"
 STATUS="$(cat "$ROOT/$OUT/run.status" 2>/dev/null || true)"

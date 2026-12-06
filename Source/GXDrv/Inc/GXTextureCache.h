@@ -7,6 +7,7 @@
 
 struct FTextureInfo;
 typedef void (*FGXTextureCacheFlushCallback)(void* Context);
+typedef UBOOL (*FGXTextureCacheKeepSourceCallback)(UTexture* Texture, void* Context);
 
 struct FGXTextureCacheStats
 {
@@ -23,6 +24,7 @@ struct FGXTextureCacheStats
 	DWORD TLUTLoads;
 	DWORD TLUTUploads;
 	DWORD RealtimeSkips;
+	size_t SkinSourceBytes;
 };
 
 class FGXTextureCache
@@ -32,6 +34,7 @@ public:
 	UBOOL Init();
 	void Flush();
 	void SetFlushCallback( FGXTextureCacheFlushCallback Callback, void* Context );
+	void SetKeepSourceCallback( FGXTextureCacheKeepSourceCallback Callback, void* Context );
 	void BeginDraw();
 	void BeginBatch();
 	void EndBatch();
@@ -88,6 +91,8 @@ private:
 	UBOOL WarnedDefault;
 	FGXTextureCacheFlushCallback FlushCallback;
 	void* FlushContext;
+	FGXTextureCacheKeepSourceCallback KeepSourceCallback;
+	void* KeepSourceContext;
 
 	FEntry* Find( QWORD Key, BYTE Kind ) const;
 	FEntry* NewEntry( QWORD Key, BYTE Kind );

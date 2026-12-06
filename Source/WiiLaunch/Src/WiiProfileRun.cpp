@@ -34,6 +34,11 @@ namespace
 		DWORD TextureEvictions;
 		DWORD BoxTraces;
 		DWORD BoxPointChecks;
+		FLOAT FileMs;
+		DWORD FileOpens;
+		DWORD FileReads;
+		DWORD FileReadBytes;
+		DWORD FileSeeks;
 	};
 
 	struct FWiiProfileWindow
@@ -50,6 +55,10 @@ namespace
 		DOUBLE TextureEvictions;
 		DOUBLE BoxTraces;
 		DOUBLE BoxPointChecks;
+		DOUBLE FileMs;
+		DOUBLE FileReads;
+		DOUBLE FileReadBytes;
+		DOUBLE FileSeeks;
 		DWORD Presents;
 		DWORD MissedVSyncs;
 		FWiiProfileFrame Worst;
@@ -74,6 +83,10 @@ namespace
 	static DOUBLE GProfileTotalTextureEvictions = 0.0;
 	static DOUBLE GProfileTotalBoxTraces = 0.0;
 	static DOUBLE GProfileTotalBoxPointChecks = 0.0;
+	static DWORD GProfileSpikeFrames = 0;
+	static DWORD GProfileFrameSampleStart = 0;
+
+	DWORD ProfileSampleIndex();
 
 	static FLOAT ProfileMs( DWORD Cycles )
 	{
@@ -97,7 +110,7 @@ namespace
 		DOUBLE AvgFrame = GProfileWindow.Sum[0] / D;
 		DOUBLE FPS = AvgFrame>0.0 ? 1000.0 / AvgFrame : 0.0;
 		const TCHAR* MapName = ProfileMapName(GProfileLastLevel);
-		debugf( TEXT("PROF n=%d fps=%.1f frame=%.1f/%.1f tick=%.1f script=%.1f render=%.1f gx=%.1f gpu=%.1f vsync=%.1f other=%.1f tex=%.1f/%.0fK/%.1f draws=%.0f presents=%u missed=%u map=%s prims=%.1f verts=%.1f texobj=%.1f tlut=%.1f evict=%.1f traces=%.1f pchecks=%.1f"),
+		debugf( TEXT("PROF n=%d fps=%.1f frame=%.1f/%.1f tick=%.1f script=%.1f render=%.1f gx=%.1f gpu=%.1f vsync=%.1f other=%.1f tex=%.1f/%.0fK/%.1f draws=%.0f presents=%u missed=%u map=%s prims=%.1f verts=%.1f texobj=%.1f tlut=%.1f evict=%.1f traces=%.1f pchecks=%.1f file=%.1f/%.1f/%.0fK/%.1f"),
 			N, FPS, AvgFrame, N ? GProfileWindow.Worst.FrameMs : 0.f,
 			GProfileWindow.Sum[1]/D, GProfileWindow.Sum[2]/D, GProfileWindow.Sum[3]/D,
 			GProfileWindow.Sum[4]/D, GProfileWindow.Sum[5]/D, GProfileWindow.Sum[6]/D,
@@ -105,15 +118,16 @@ namespace
 			GProfileWindow.Sum[8]/D, GProfileWindow.DrawCalls/D, GProfileWindow.Presents,
 			GProfileWindow.MissedVSyncs, MapName, GProfileWindow.Prims/D, GProfileWindow.Verts/D,
 			GProfileWindow.TexObjs/D, GProfileWindow.TLUTLoads/D, GProfileWindow.TextureEvictions/D,
-			GProfileWindow.BoxTraces/D, GProfileWindow.BoxPointChecks/D );
+			GProfileWindow.BoxTraces/D, GProfileWindow.BoxPointChecks/D, GProfileWindow.FileReads/D,
+			GProfileWindow.FileSeeks/D, GProfileWindow.FileReadBytes/D/1024.0, GProfileWindow.FileMs/D );
 		if( N )
 		{
 			FWiiProfileFrame& W = GProfileWindow.Worst;
-			debugf( TEXT("PROFWORST frame=%.1f at=%u tick=%.1f script=%.1f render=%.1f gx=%.1f gpu=%.1f vsync=%.1f other=%.1f tex=%u/%.0fK/%.1f draws=%u presents=%u missed=%u map=%s prims=%u verts=%u texobj=%u tlut=%u evict=%u traces=%u pchecks=%u"),
+			debugf( TEXT("PROFWORST frame=%.1f at=%u tick=%.1f script=%.1f render=%.1f gx=%.1f gpu=%.1f vsync=%.1f other=%.1f tex=%u/%.0fK/%.1f draws=%u presents=%u missed=%u map=%s prims=%u verts=%u texobj=%u tlut=%u evict=%u traces=%u pchecks=%u file=%u/%u/%.0fK/%.1f"),
 				W.FrameMs, GProfileWindow.WorstAt, W.TickMs, W.ScriptMs, W.RenderMs, W.GXMs,
 				W.GPUMs, W.VSyncMs, W.OtherMs, W.TexUploads, W.TexBytes/1024.0, W.TexMs,
 				W.DrawCalls, W.Presents, W.MissedVSyncs, MapName, W.Prims, W.Verts, W.TexObjs, W.TLUTLoads, W.TextureEvictions,
-				W.BoxTraces, W.BoxPointChecks );
+				W.BoxTraces, W.BoxPointChecks, W.FileReads, W.FileSeeks, W.FileReadBytes/1024.0, W.FileMs );
 		}
 	}
 
@@ -150,6 +164,10 @@ namespace
 		W.TextureEvictions += Frame.TextureEvictions;
 		W.BoxTraces += Frame.BoxTraces;
 		W.BoxPointChecks += Frame.BoxPointChecks;
+		W.FileMs += Frame.FileMs;
+		W.FileReads += Frame.FileReads;
+		W.FileReadBytes += Frame.FileReadBytes;
+		W.FileSeeks += Frame.FileSeeks;
 		W.Presents += Frame.Presents;
 		W.MissedVSyncs += Frame.MissedVSyncs;
 		if( !W.Count || Frame.FrameMs>W.Worst.FrameMs )
@@ -158,6 +176,16 @@ namespace
 			W.WorstAt = FrameNumber;
 		}
 		++W.Count;
+	}
+
+	// s0/s1 bound this frame's CPU samples in prof_samples.bin for tools/prof_report.py.
+	static void PrintProfileSpike( const FWiiProfileFrame& F, DWORD FrameNumber )
+	{
+		++GProfileSpikeFrames;
+		debugf( TEXT("PROFSPIKE frame=%.1f at=%u tick=%.1f script=%.1f render=%.1f gx=%.1f gpu=%.1f other=%.1f tex=%u/%.0fK/%.1f file=%u/%u/%u/%.0fK/%.1f draws=%u evict=%u map=%s s0=%u s1=%u"),
+			F.FrameMs, FrameNumber, F.TickMs, F.ScriptMs, F.RenderMs, F.GXMs, F.GPUMs, F.OtherMs,
+			F.TexUploads, F.TexBytes/1024.0, F.TexMs, F.FileOpens, F.FileReads, F.FileSeeks, F.FileReadBytes/1024.0, F.FileMs,
+			F.DrawCalls, F.TextureEvictions, ProfileMapName(GProfileLastLevel), GProfileFrameSampleStart, ProfileSampleIndex() );
 	}
 }
 
@@ -190,6 +218,8 @@ void WiiProfileStartup()
 	GProfileTotalTextureEvictions = 0.0;
 	GProfileTotalBoxTraces = 0.0;
 	GProfileTotalBoxPointChecks = 0.0;
+	GProfileSpikeFrames = 0;
+	GProfileFrameSampleStart = 0;
 	ClearProfileWindow();
 }
 
@@ -212,6 +242,7 @@ void WiiProfileFrame( UEngine* Engine, DWORD FrameCycles, DWORD FrameNumber )
 		GProfileLastLevel = Level;
 		debugf( TEXT("PROFLOAD ms=%.1f map=%s"), ProfileMs(FrameCycles), ProfileMapName(Level) );
 		WiiProfileResetFrame();
+		GProfileFrameSampleStart = ProfileSampleIndex();
 		return;
 	}
 	GProfileLastLevel = Level;
@@ -243,7 +274,14 @@ void WiiProfileFrame( UEngine* Engine, DWORD FrameCycles, DWORD FrameNumber )
 	Frame.TextureEvictions = C.TextureEvictions;
 	Frame.BoxTraces = C.BoxTraces;
 	Frame.BoxPointChecks = C.BoxPointChecks;
+	Frame.FileMs = ProfileMs( C.FileIOCycles );
+	Frame.FileOpens = C.FileOpens;
+	Frame.FileReads = C.FileReads;
+	Frame.FileReadBytes = C.FileReadBytes;
+	Frame.FileSeeks = C.FileSeeks;
 	AddProfileFrame( Frame, FrameNumber );
+	if( Frame.FrameMs>50.f )
+		PrintProfileSpike( Frame, FrameNumber );
 	GProfileTotalMissedVSyncs += C.MissedVSyncs;
 	GProfileTotalTexUploads += C.TexUploads;
 	GProfileTotalPrims += C.Prims;
@@ -262,6 +300,7 @@ void WiiProfileFrame( UEngine* Engine, DWORD FrameCycles, DWORD FrameNumber )
 	if( GProfileWindow.Count>=UT99WII_PROFILE_WINDOW )
 		FinishProfileWindow();
 	WiiProfileResetFrame();
+	GProfileFrameSampleStart = ProfileSampleIndex();
 }
 
 void WiiProfilePrintCurrentWindow()
@@ -283,9 +322,9 @@ void WiiProfilePrintSummary()
 	DOUBLE ZeroPercent = GProfileWindows ? 100.0*GProfileZeroMissedWindows/GProfileWindows : 0.0;
 	DOUBLE Average = GProfileMeasuredFrames ? GProfileTotalFrameMs/GProfileMeasuredFrames : 0.0;
 	DOUBLE D = GProfileMeasuredFrames ? (DOUBLE)GProfileMeasuredFrames : 1.0;
-	debugf( TEXT("PROFSUM frames=%u avg=%.1f worst=%.1f missed=%u over16=%.1f%% zero_missed_windows=%u/%u/%.1f%% prims=%.1f verts=%.1f texobj=%.1f tlut=%.1f evict=%.1f tex=%.1f traces=%.1f pchecks=%.1f"),
+	debugf( TEXT("PROFSUM frames=%u avg=%.1f worst=%.1f missed=%u over16=%.1f%% zero_missed_windows=%u/%u/%.1f%% spikes50=%u prims=%.1f verts=%.1f texobj=%.1f tlut=%.1f evict=%.1f tex=%.1f traces=%.1f pchecks=%.1f"),
 		GProfileMeasuredFrames, Average, GProfileWorstFrameMs, GProfileTotalMissedVSyncs,
-		OverPercent, GProfileZeroMissedWindows, GProfileWindows, ZeroPercent,
+		OverPercent, GProfileZeroMissedWindows, GProfileWindows, ZeroPercent, GProfileSpikeFrames,
 		GProfileTotalPrims/D, GProfileTotalVerts/D, GProfileTotalTexObjs/D, GProfileTotalTLUTLoads/D,
 		GProfileTotalTextureEvictions/D, GProfileTotalTexUploads/D,
 		GProfileTotalBoxTraces/D, GProfileTotalBoxPointChecks/D );
@@ -391,6 +430,11 @@ namespace
 		debugf( TEXT("PROFSAMPLES count=%u main=%08x written=%i"), (unsigned)GSampleCount, (DWORD)(uintptr_t)KThreadGetSelf(), Ar!=NULL );
 		appFree( GSamples );
 		GSamples = NULL;
+	}
+
+	DWORD ProfileSampleIndex()
+	{
+		return GSampling ? GSampleCount : 0;
 	}
 
 	static UBOOL ProfileRunMapLoaded( UGameEngine* Game )
@@ -506,6 +550,16 @@ void WiiProfileRunFinish()
 		printf( "UTW_PROF FAIL: %s\n", appToAnsi(GProfileRunFailure) );
 	else
 		printf( "UTW_PROF PASS\n" );
+}
+
+#else
+
+namespace
+{
+	DWORD ProfileSampleIndex()
+	{
+		return 0;
+	}
 }
 
 #endif

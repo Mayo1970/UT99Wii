@@ -21,6 +21,9 @@ Revision history:
 
 CORE_API void (UObject::*GNatives[EX_Max])( FFrame &Stack, RESULT_DECL );
 CORE_API INT GNativeDuplicate=0;
+#ifdef PLATFORM_WII
+CORE_API void (*GWiiDynamicLoadNotify)( UObject* Object ) = NULL;
+#endif
 
 #define RUNAWAY_LIMIT 10000000
 #define RECURSE_LIMIT 250
@@ -3531,7 +3534,14 @@ void UObject::execDynamicLoadObject( FFrame& Stack, RESULT_DECL )
 	P_GET_UBOOL_OPTX(bMayFail,0);
 	P_FINISH;
 
+#ifdef PLATFORM_WII
+	UObject* Object = StaticLoadObject( Class, NULL, *Name, NULL, LOAD_NoWarn | (bMayFail?LOAD_Quiet:0), NULL );
+	*(UObject**)Result = Object;
+	if( Object && GWiiDynamicLoadNotify )
+		GWiiDynamicLoadNotify( Object );
+#else
 	*(UObject**)Result = StaticLoadObject( Class, NULL, *Name, NULL, LOAD_NoWarn | (bMayFail?LOAD_Quiet:0), NULL );
+#endif
 
 	unguardexecSlow;
 }

@@ -26,6 +26,11 @@ struct FWiiProfileCounters
 	uint32_t TextureEvictions;
 	uint32_t BoxTraces;
 	uint32_t BoxPointChecks;
+	uint32_t FileOpens;
+	uint32_t FileReads;
+	uint32_t FileReadBytes;
+	uint32_t FileSeeks;
+	uint32_t FileIOCycles;
 };
 
 extern FWiiProfileCounters G_WiiProfile;

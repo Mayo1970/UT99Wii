@@ -99,6 +99,8 @@ if(PLATFORM_WII AND UT99WII_PROFILE)
     message(FATAL_ERROR "UT99WII_PROFILE_WINDOW must be at least 1")
   endif()
   add_definitions(-DWII_PROFILE)
+  # Counts stdio file I/O per frame (UnWiiProfile.cpp).
+  add_link_options(-Wl,--wrap=fopen -Wl,--wrap=fread -Wl,--wrap=fseek)
   if(UT99WII_TRACE_VERIFY)
     add_definitions(-DUT99WII_TRACE_VERIFY)
   endif()

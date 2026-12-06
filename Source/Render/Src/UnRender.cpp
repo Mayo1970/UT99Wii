@@ -215,6 +215,17 @@ void URender::Precache( UViewport* Viewport )
 		}
 	}
 #ifdef PLATFORM_WII
+	// Skins set at login and bot spawn live only on the actor; first drawn on a view switch, they stall about 50 ms.
+	ULevel* Level = Viewport->Actor ? Viewport->Actor->XLevel : NULL;
+	for( INT i=0; Level && i<Level->Actors.Num(); i++ )
+	{
+		AActor* Actor = Level->Actors(i);
+		if( !Actor || Actor->bDeleteMe )
+			continue;
+		WiiPrecacheTexture( Viewport, Actor->Skin );
+		for( INT k=0; k<ARRAY_COUNT(Actor->MultiSkins); k++ )
+			WiiPrecacheTexture( Viewport, Actor->MultiSkins[k] );
+	}
 	// The 16 MB cache holds about half the loaded textures: game actors and meshes go before menus.
 	for( TObjectIterator<UClass> ItC; ItC; ++ItC )
 	{
@@ -250,6 +261,30 @@ void URender::Precache( UViewport* Viewport )
 	}
 #endif
 #ifdef PLATFORM_WII
+	{
+		// First-draw priming can stall a frame for about 100 ms.
+#ifdef WII_PROFILE
+		INT Count=0, Ticks=0;
+		DWORD Start = appCycles();
+#endif
+		DOUBLE Now = appSeconds();
+		for( TObjectIterator<UTexture> It; It; ++It )
+		{
+			if( It->bParametric && It->PrimeCurrent<It->PrimeCount )
+			{
+#ifdef WII_PROFILE
+				++Count;
+				Ticks += It->PrimeCount-It->PrimeCurrent;
+#endif
+				It->Tick( 0.f );
+				It->LastUpdateTime = Now;
+			}
+		}
+#ifdef WII_PROFILE
+		debugf( TEXT("PROFPRIME textures=%i ticks=%i ms=%.1f"), Count, Ticks, (appCycles()-Start)*GSecondsPerCycle*1000.0 );
+#endif
+	}
+
 	// Lazy mesh data read from SD on first draw stalls a frame for up to 190 ms (player meshes).
 	{
 #ifdef WII_PROFILE

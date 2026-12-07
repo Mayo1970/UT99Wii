@@ -22,6 +22,7 @@ WIIDRV_API void WiiDrvShutdown( FOutputDeviceFile* LogFile );
 WIIDRV_API void WiiDrvLatchPower();
 WIIDRV_API void WiiDrvLatchReset();
 WIIDRV_API void WiiDrvLatchHome();
+WIIDRV_API void WiiDrvDiscReadStats( DWORD& Calls, DWORD& Sectors, FLOAT& Ms );
 
 #ifdef UT99WII_DRV_TEST
 WIIDRV_API void WiiDrvClearLatchesForTest();

@@ -13,6 +13,172 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+// One sector-aligned 32 KB buffer; _IONBF keeps newlib from buffering a second time.
+class FArchiveWiiReader : public FArchive
+{
+public:
+	enum { BufferBytes=32*1024, MinFillBytes=4096, SectorBytes=512 };
+
+	FArchiveWiiReader( FILE* InFile, FOutputDevice* InError, INT InSize )
+	:	File		( InFile )
+	,	Error		( InError )
+	,	Size		( InSize )
+	,	Pos			( 0 )
+	,	BufferBase	( 0 )
+	,	BufferCount	( 0 )
+	,	FillBytes	( MinFillBytes )
+	,	RawBuffer	( (BYTE*)appMalloc( BufferBytes+31, TEXT("WiiFileBuffer") ) )
+	// The SD driver reads straight into 32-byte aligned buffers; others go through a bounce copy.
+	,	Buffer		( (BYTE*)(((uintptr_t)RawBuffer+31) & ~(uintptr_t)31) )
+	{
+		guard(FArchiveWiiReader::FArchiveWiiReader);
+		ArIsLoading = ArIsPersistent = 1;
+		++OpenCount();
+		if( OpenCount()>PeakCount() )
+			PeakCount() = OpenCount();
+		unguard;
+	}
+	~FArchiveWiiReader()
+	{
+		guard(FArchiveWiiReader::~FArchiveWiiReader);
+		if( File )
+			Close();
+		appFree( RawBuffer );
+		--OpenCount();
+		unguard;
+	}
+	void Precache( INT HintCount )
+	{
+		if( HintCount>0 && Pos<Size && (Pos<BufferBase || Pos>=BufferBase+BufferCount) )
+			Fill( Pos, HintCount );
+	}
+	void Seek( INT InPos )
+	{
+		guard(FArchiveWiiReader::Seek);
+		check(InPos>=0);
+		check(InPos<=Size);
+		// The FILE position is not kept: every read seeks first.
+		Pos = InPos;
+		unguard;
+	}
+	INT Tell()
+	{
+		return Pos;
+	}
+	INT TotalSize()
+	{
+		return Size;
+	}
+	UBOOL Close()
+	{
+		guardSlow(FArchiveWiiReader::Close);
+		if( File )
+			fclose( File );
+		File = NULL;
+		return !ArIsError;
+		unguardSlow;
+	}
+	void Serialize( void* V, INT Length )
+	{
+		guardSlow(FArchiveWiiReader::Serialize);
+		if( Length>Size-Pos )
+		{
+			ArIsError = 1;
+			Error->Logf( TEXT("ReadFile beyond EOF %i+%i/%i"), Pos, Length, Size );
+			return;
+		}
+		while( Length>0 )
+		{
+			if( Pos<BufferBase || Pos>=BufferBase+BufferCount )
+			{
+				if( Length>=BufferBytes )
+				{
+					// Large reads bypass the buffer, which stays valid for later small reads.
+					if( fseek(File,Pos,SEEK_SET) || fread(V,Length,1,File)!=1 )
+					{
+						ArIsError = 1;
+						Error->Logf( TEXT("fread failed: Length=%i Error=%i"), Length, ferror(File) );
+						return;
+					}
+					Pos += Length;
+					return;
+				}
+				if( !Fill(Pos,Length) )
+					return;
+			}
+			INT Copy = Min( Length, BufferBase+BufferCount-Pos );
+			appMemcpy( V, Buffer+Pos-BufferBase, Copy );
+			Pos    += Copy;
+			Length -= Copy;
+			V       = (BYTE*)V + Copy;
+		}
+		unguardSlow;
+	}
+
+	static INT PeakOpenReaders()
+	{
+		return PeakCount();
+	}
+
+private:
+	static INT& OpenCount()
+	{
+		static INT Count = 0;
+		return Count;
+	}
+	static INT& PeakCount()
+	{
+		static INT Count = 0;
+		return Count;
+	}
+
+	// Reads the sector holding Offset into the buffer; 0 on error or past EOF.
+	// Want is the caller's remaining byte count; sequential reads grow FillBytes.
+	UBOOL Fill( INT Offset, INT Want )
+	{
+		INT Aligned = Offset & ~(SectorBytes-1);
+		if( BufferCount>0 && Aligned==BufferBase+BufferCount )
+			FillBytes = Min( FillBytes*2, (INT)BufferBytes );
+		else
+			FillBytes = MinFillBytes;
+		// A read longer than FillBytes covers Want; Serialize refills any rest.
+		INT Needed    = (Offset-Aligned+Want+SectorBytes-1) & ~(SectorBytes-1);
+		INT ReadBytes = Min( Max(FillBytes,Needed), (INT)BufferBytes );
+		BufferBase  = Aligned;
+		BufferCount = 0;
+		if( fseek(File,Aligned,SEEK_SET) )
+		{
+			ArIsError = 1;
+			Error->Logf( TEXT("seek Failed %i/%i"), Aligned, Size );
+			return 0;
+		}
+		size_t Got = fread( Buffer, 1, ReadBytes, File );
+		if( ferror(File) )
+		{
+			ArIsError = 1;
+			Error->Logf( TEXT("fread failed: Offset=%i Error=%i"), Aligned, ferror(File) );
+			return 0;
+		}
+		BufferCount = (INT)Got;
+		if( Offset<BufferBase+BufferCount )
+			return 1;
+		ArIsError = 1;
+		Error->Logf( TEXT("ReadFile beyond EOF %i/%i"), Offset, Size );
+		return 0;
+	}
+
+protected:
+	FILE*			File;
+	FOutputDevice*	Error;
+	INT				Size;
+	INT				Pos;
+	INT				BufferBase;
+	INT				BufferCount;
+	INT				FillBytes;
+	BYTE*			RawBuffer;
+	BYTE*			Buffer;
+};
+
 class FFileManagerWii : public FFileManagerLinux
 {
 private:
@@ -46,6 +212,21 @@ private:
 	}
 
 public:
+	FArchive* CreateFileReader( const TCHAR* Filename, DWORD Flags, FOutputDevice* Error )
+	{
+		guard(FFileManagerWii::CreateFileReader);
+		FILE* File = fopen( TCHAR_TO_ANSI(Filename), TCHAR_TO_ANSI(TEXT("rb")) );
+		if( !File )
+		{
+			if( Flags & FILEREAD_NoFail )
+				appErrorf( TEXT("Failed to read file: %s"), Filename );
+			return NULL;
+		}
+		setvbuf( File, NULL, _IONBF, 0 );
+		fseek( File, 0, SEEK_END );
+		return new(TEXT("WiiFileReader"))FArchiveWiiReader( File, Error, ftell(File) );
+		unguard;
+	}
 	UBOOL Move( const TCHAR* Dest, const TCHAR* Src, UBOOL ReplaceExisting=1, UBOOL EvenIfReadOnly=0, UBOOL Attributes=0 )
 	{
 		guard(FFileManagerWii::Move);

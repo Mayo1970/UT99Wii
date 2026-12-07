@@ -4,6 +4,7 @@
 #include "WiiDrv.h"
 #include "WiiInput.h"
 #include "WiiUSBInput.h"
+#include "WiiVideo.h"
 
 #include <wiiuse/wpad.h>
 #include <ogc/pad.h>
@@ -199,6 +200,24 @@ static FLOAT WiiInputTestMouseScale( UConsole* Console )
 		{
 			FLOAT Value = *(FLOAT*)((BYTE*)Console+It->Offset);
 			return Value>0.01f && Value==Value ? Value : 1.f;
+		}
+	return 1.f;
+}
+
+static FLOAT WiiInputTestGUIScale( UConsole* Console )
+{
+	if( !Console )
+		return 1.f;
+	for( TFieldIterator<UObjectProperty> It(Console->GetClass()); It; ++It )
+		if( appStricmp(It->GetName(),TEXT("Root"))==0 )
+		{
+			UObject* Root = *(UObject**)((BYTE*)Console+It->Offset);
+			if( !Root )
+				return 1.f;
+			for( TFieldIterator<UFloatProperty> F(Root->GetClass()); F; ++F )
+				if( appStricmp(F->GetName(),TEXT("GUIScale"))==0 )
+					return *(FLOAT*)((BYTE*)Root+F->Offset);
+			return 1.f;
 		}
 	return 1.f;
 }
@@ -861,14 +880,16 @@ static void WiiInputTestCheckStage( UEngine* Engine, EWiiInputTestStage Stage )
 			Name = "IR sweep moves menu cursor";
 			{
 				UConsole* Console = Viewport ? Viewport->Console : NULL;
-				FLOAT Scale = WiiInputTestMouseScale(Console);
-				FLOAT Wanted = Viewport ? 100.f*((FLOAT)Viewport->SizeX/640.f) : 0.f;
-				FLOAT MouseX = WiiInputTestConsoleFloat(Console,TEXT("MouseX"));
+				FLOAT Scale = WiiInputTestGUIScale(Console);
+				INT SafeX, SafeY, SafeWidth, SafeHeight;
+				WiiVideoGetSafeAreaRect(&SafeX,&SafeY,&SafeWidth,&SafeHeight);
+				FLOAT PointX = Viewport ? ((420.f/640.f)*(FLOAT)WiiVideoGetEfbWidth()-SafeX)*(FLOAT)Viewport->SizeX/(FLOAT)SafeWidth : 0.f;
+				FLOAT PointY = Viewport ? ((240.f/480.f)*(FLOAT)WiiVideoGetEfbHeight()-SafeY)*(FLOAT)Viewport->SizeY/(FLOAT)SafeHeight : 0.f;
 				Passed = Viewport && Console && WiiInputTestWasSent(IK_MouseX,IST_Axis)
-					&& fabsf(WiiInputTestLastDelta(IK_MouseX,IST_Axis)-Wanted/Scale)<0.1f
-					&& fabsf((MouseX-GInputTestMenuMouseX)-Wanted)<0.1f;
+					&& fabsf(WiiInputTestConsoleFloat(Console,TEXT("MouseX"))*Scale-PointX)<1.0f
+					&& fabsf(WiiInputTestConsoleFloat(Console,TEXT("MouseY"))*Scale-PointY)<1.0f;
 			}
-			Detail = "IR cursor delta was not scaled to viewport width and MouseScale";
+			Detail = "IR cursor did not move to the pointed position";
 			break;
 		case INPUT_MENU_GC_STICK:
 			Name = "GameCube stick moves menu cursor";

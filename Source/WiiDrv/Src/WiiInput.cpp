@@ -2,6 +2,7 @@
 #include "WiiInput.h"
 #include "WiiUSBInput.h"
 #include "UnCon.h"
+#include "WiiVideo.h"
 
 #include <ogc/pad.h>
 #include <wiiuse/wpad.h>
@@ -21,6 +22,8 @@ void UWiiInput::StaticConstructor()
 	new(GetClass(),TEXT("IRPitchRange"),RF_Public)UFloatProperty(CPP_PROPERTY(IRPitchRange),TEXT("WiiInput"),CPF_Config);
 	new(GetClass(),TEXT("ScaleXYZ"),RF_Public)UFloatProperty(CPP_PROPERTY(ScaleXYZ),TEXT("WiiInput"),CPF_Config);
 	new(GetClass(),TEXT("ScaleRUV"),RF_Public)UFloatProperty(CPP_PROPERTY(ScaleRUV),TEXT("WiiInput"),CPF_Config);
+	new(GetClass(),TEXT("MenuStickSpeed"),RF_Public)UFloatProperty(CPP_PROPERTY(MenuStickSpeed),TEXT("WiiInput"),CPF_Config);
+	new(GetClass(),TEXT("MenuCursorScale"),RF_Public)UFloatProperty(CPP_PROPERTY(MenuCursorScale),TEXT("WiiInput"),CPF_Config);
 	IRDeadZone = 40.f;
 	IRSensitivity = 0.15f;
 	IRMaxDelta = 25.f;
@@ -28,6 +31,8 @@ void UWiiInput::StaticConstructor()
 	IRPitchRange = 30.f;
 	ScaleXYZ = 1000.f;
 	ScaleRUV = 2000.f;
+	MenuStickSpeed = 900.f;
+	MenuCursorScale = 1.5f;
 	unguard;
 }
 
@@ -679,17 +684,57 @@ static void WiiReleaseAllKeys( UEngine* Engine, UViewport* Viewport )
 		}
 }
 
+static UBOOL WiiInputReadFloatField( UObject* Object, const TCHAR* Name, FLOAT& Value )
+{
+	if( !Object )
+		return 0;
+	for( TFieldIterator<UFloatProperty> It(Object->GetClass()); It; ++It )
+		if( appStricmp(It->GetName(),Name)==0 )
+		{
+			Value = *(FLOAT*)((BYTE*)Object+It->Offset);
+			return 1;
+		}
+	return 0;
+}
+
 static FLOAT WiiInputMouseScale( UConsole* Console )
 {
-	if( !Console )
-		return 1.f;
-	for( TFieldIterator<UFloatProperty> It(Console->GetClass()); It; ++It )
-		if( appStricmp(It->GetName(),TEXT("MouseScale"))==0 )
-		{
-			FLOAT Value = *(FLOAT*)((BYTE*)Console+It->Offset);
-			return Value>0.01f && Value==Value ? Value : 1.f;
-		}
+	FLOAT Value = 1.f;
+	if( WiiInputReadFloatField(Console,TEXT("MouseScale"),Value) && Value>0.01f && Value==Value )
+		return Value;
 	return 1.f;
+}
+
+// Pointer position in GUI units (IK_MouseX/Y deltas move it) and the GUI scale from the root window.
+static UBOOL WiiInputReadMenuCursor( UConsole* Console, FLOAT& MouseX, FLOAT& MouseY, FLOAT& GUIScale )
+{
+	MouseX = MouseY = 0.f;
+	GUIScale = 1.f;
+	if( !WiiInputReadFloatField(Console,TEXT("MouseX"),MouseX) || !WiiInputReadFloatField(Console,TEXT("MouseY"),MouseY) )
+		return 0;
+	UObject* Root = NULL;
+	if( Console )
+		for( TFieldIterator<UObjectProperty> It(Console->GetClass()); It; ++It )
+			if( appStricmp(It->GetName(),TEXT("Root"))==0 )
+			{
+				Root = *(UObject**)((BYTE*)Console+It->Offset);
+				break;
+			}
+	FLOAT Scale = 0.f;
+	if( WiiInputReadFloatField(Root,TEXT("GUIScale"),Scale) && Scale>0.01f && Scale==Scale )
+		GUIScale = Scale;
+	return 1;
+}
+
+// Maps the Wiimote point (640x480 sensor space) onto the viewport, inside the safe area.
+static void WiiInputPointerToViewport( UViewport* Viewport, FLOAT IRX, FLOAT IRY, FLOAT& X, FLOAT& Y )
+{
+	INT SafeX, SafeY, SafeWidth, SafeHeight;
+	WiiVideoGetSafeAreaRect( &SafeX, &SafeY, &SafeWidth, &SafeHeight );
+	FLOAT EfbWidth = (FLOAT)WiiVideoGetEfbWidth();
+	FLOAT EfbHeight = (FLOAT)WiiVideoGetEfbHeight();
+	X = ((IRX/640.f)*EfbWidth - SafeX) * (FLOAT)Viewport->SizeX / (FLOAT)SafeWidth;
+	Y = ((IRY/480.f)*EfbHeight - SafeY) * (FLOAT)Viewport->SizeY / (FLOAT)SafeHeight;
 }
 
 static EWiiInputMode WiiInputGetMode( UWiiViewport* Viewport )
@@ -897,6 +942,30 @@ static FLOAT WiiInputGetSetting( FLOAT UWiiInput::*Property, FLOAT DefaultValue 
 	return Settings ? WiiNonnegative(Settings->*Property) : DefaultValue;
 }
 
+// Called by UCanvas::execDrawTile. UWindow draws its cursor at pointer minus hotspot; scale about the pointer.
+void WiiInputScaleMenuCursor( UViewport* Viewport, UTexture* Texture, FLOAT OrgX, FLOAT OrgY, FLOAT& X, FLOAT& Y, FLOAT& XL, FLOAT& YL )
+{
+	guard(WiiInputScaleMenuCursor);
+	if( !Viewport || !Viewport->Console || !Texture || appStrnicmp(Texture->GetName(),TEXT("Mouse"),5)!=0 )
+		return;
+	UObject* Package = Texture->GetOuter();
+	if( !Package || appStricmp(Package->GetName(),TEXT("UWindow"))!=0 )
+		return;
+	FLOAT Scale = WiiInputGetSetting( &UWiiInput::MenuCursorScale, 1.5f );
+	if( Scale<=1.f )
+		return;
+	FLOAT MouseX, MouseY, GUIScale;
+	if( !WiiInputReadMenuCursor(Viewport->Console,MouseX,MouseY,GUIScale) )
+		return;
+	FLOAT PivotX = OrgX + MouseX*GUIScale;
+	FLOAT PivotY = OrgY + MouseY*GUIScale;
+	X = PivotX - (PivotX-X)*Scale;
+	Y = PivotY - (PivotY-Y)*Scale;
+	XL *= Scale;
+	YL *= Scale;
+	unguard;
+}
+
 void WiiInputUpdate( UEngine* Engine, UWiiViewport* Viewport, UBOOL Reset )
 {
 	guard(WiiInputUpdate);
@@ -1018,29 +1087,35 @@ void WiiInputUpdate( UEngine* Engine, UWiiViewport* Viewport, UBOOL Reset )
 	else if( Mode==WII_MODE_MENU )
 	{
 		FLOAT MouseScale = WiiInputMouseScale( Viewport->Console );
-		if( Frame.IRValid && GLastIRValid )
+		FLOAT CursorX, CursorY, GUIScale;
+		WiiInputReadMenuCursor( Viewport->Console, CursorX, CursorY, GUIScale );
+		// The pointer is absolute, but only a move of the Wiimote re-aims it, so the stick works while it is still.
+		if( Frame.IRValid && (!GLastIRValid || fabsf(Frame.IRX-GLastIRX)+fabsf(Frame.IRY-GLastIRY)>2.f) )
 		{
-			FLOAT DX = (Frame.IRX-GLastIRX) * ((FLOAT)Viewport->SizeX/640.f) / MouseScale;
-			FLOAT DY = (Frame.IRY-GLastIRY) * ((FLOAT)Viewport->SizeY/480.f) / MouseScale;
+			FLOAT PointX, PointY;
+			WiiInputPointerToViewport( Viewport, Frame.IRX, Frame.IRY, PointX, PointY );
+			FLOAT DX = (PointX/GUIScale - CursorX) / MouseScale;
+			FLOAT DY = (CursorY - PointY/GUIScale) / MouseScale;
 			if( DX!=0.f ) WiiInputEvent( Engine, Viewport, IK_MouseX, IST_Axis, DX );
-			if( DY!=0.f ) WiiInputEvent( Engine, Viewport, IK_MouseY, IST_Axis, -DY );
-		}
-		if( Frame.IRValid )
-		{
-			GLastIRValid = 1;
+			if( DY!=0.f ) WiiInputEvent( Engine, Viewport, IK_MouseY, IST_Axis, DY );
 			GLastIRX = Frame.IRX;
 			GLastIRY = Frame.IRY;
 		}
-		else
-			GLastIRValid = 0;
+		GLastIRValid = Frame.IRValid;
 
-		FLOAT MouseX = WiiClamp( Frame.MoveX+Frame.LookX, -1.f, 1.f );
-		FLOAT MouseY = WiiClamp( Frame.MoveY+Frame.LookY, -1.f, 1.f );
-		FLOAT CursorX = MouseX*380.f*DeltaTime/MouseScale;
-		FLOAT CursorY = MouseY*380.f*DeltaTime/MouseScale;
-		if( CursorX!=0.f ) WiiInputEvent( Engine, Viewport, IK_MouseX, IST_Axis, CursorX );
+		// Quadratic response: slow near the dead zone, full speed at full tilt, direction kept.
+		FLOAT StickX = WiiClamp( Frame.MoveX+Frame.LookX, -1.f, 1.f );
+		FLOAT StickY = WiiClamp( Frame.MoveY+Frame.LookY, -1.f, 1.f );
+		FLOAT Tilt = WiiClamp( sqrtf(StickX*StickX+StickY*StickY), 0.f, 1.f );
+		// Top speed is given at 640 wide and scales with the viewport and the GUI scale.
+		FLOAT TopSpeed = WiiInputGetSetting( &UWiiInput::MenuStickSpeed, 900.f ) * ((FLOAT)Viewport->SizeX/640.f) / GUIScale;
+		FLOAT VelocityX = StickX*Tilt*TopSpeed;
+		FLOAT VelocityY = StickY*Tilt*TopSpeed;
+		FLOAT StepX = VelocityX*DeltaTime/MouseScale;
+		FLOAT StepY = VelocityY*DeltaTime/MouseScale;
+		if( StepX!=0.f ) WiiInputEvent( Engine, Viewport, IK_MouseX, IST_Axis, StepX );
 		// Stick up is +Y, and UWindow moves the cursor up on a positive delta.
-		if( CursorY!=0.f ) WiiInputEvent( Engine, Viewport, IK_MouseY, IST_Axis, CursorY );
+		if( StepY!=0.f ) WiiInputEvent( Engine, Viewport, IK_MouseY, IST_Axis, StepY );
 	}
 	else
 		GLastIRValid = 0;

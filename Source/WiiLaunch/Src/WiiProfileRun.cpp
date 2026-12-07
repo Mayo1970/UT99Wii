@@ -1,6 +1,7 @@
 #include "Core.h"
 #include "Engine.h"
 #include "FWiiProfile.h"
+#include "WiiDrv.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -240,7 +241,10 @@ void WiiProfileFrame( UEngine* Engine, DWORD FrameCycles, DWORD FrameNumber )
 	{
 		FinishProfileWindow();
 		GProfileLastLevel = Level;
-		debugf( TEXT("PROFLOAD ms=%.1f map=%s"), ProfileMs(FrameCycles), ProfileMapName(Level) );
+		DWORD DiscCalls, DiscSectors;
+		FLOAT DiscMs;
+		WiiDrvDiscReadStats( DiscCalls, DiscSectors, DiscMs );
+		debugf( TEXT("PROFLOAD ms=%.1f map=%s disc calls=%u sectors=%u disc ms=%.1f"), ProfileMs(FrameCycles), ProfileMapName(Level), DiscCalls, DiscSectors, DiscMs );
 		WiiProfileResetFrame();
 		GProfileFrameSampleStart = ProfileSampleIndex();
 		return;

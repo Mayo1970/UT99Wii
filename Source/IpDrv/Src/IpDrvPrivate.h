@@ -193,6 +193,19 @@ public:
 inline int bindnextport( SOCKET s, struct sockaddr_in* addr, int portcount, int portinc )
 {
 	guard(bindnextport);
+#ifdef PLATFORM_WII
+	// IOS refuses bind to port 0 (a slow failure on hardware), so pick explicit ports instead.
+	if( addr->sin_port==0 )
+	{
+		for( int i=0; i<4; i++ )
+		{
+			addr->sin_port = htons( 49152 + appRand() % 16384 );
+			if( !bind( s, (sockaddr*)addr, sizeof(sockaddr_in) ) )
+				return ntohs(addr->sin_port);
+		}
+		return 0;
+	}
+#endif
 	for( int i=0; i<portcount; i++ )
 	{
 		if( !bind( s, (sockaddr*)addr, sizeof(sockaddr_in) ) )

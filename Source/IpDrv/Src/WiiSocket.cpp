@@ -15,6 +15,7 @@ static INT GSelectReadMask[FD_SETSIZE];
 static INT GSelectWriteMask[FD_SETSIZE];
 static INT GSelectExceptMask[FD_SETSIZE];
 static volatile INT GNetState = 0;
+static u32 GHostIP = 0;
 static volatile UBOOL GNetInitRequested = 0;
 static u64 GNetRetryAt = 0;
 static INT GNetBusyRetries = 50;
@@ -291,8 +292,11 @@ in_addr WiiSocketGetHostByName( const char* Name )
 
 in_addr WiiSocketGetHostIP()
 {
+	// Cached once non-zero; a bind per link would otherwise ask IOS every time.
+	if( !GHostIP )
+		GHostIP = net_gethostip();
 	in_addr Result;
-	Result.s_addr = net_gethostip();
+	Result.s_addr = GHostIP;
 	return Result;
 }
 
@@ -429,6 +433,7 @@ void WiiSocketShutdownNet()
 {
 	net_deinit();
 	net_wc24cleanup();
+	GHostIP = 0;
 	GNetInitRequested = 0;
 	GNetState = 0;
 }

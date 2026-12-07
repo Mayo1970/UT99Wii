@@ -540,6 +540,10 @@ static UEngine* InitWiiEngine()
 	UEngine* Engine = ConstructObject<UEngine>( EngineClass );
 	Engine->Init();
 	debugf( TEXT("Startup time: %f seconds."), appSeconds()-LoadTime );
+	DWORD DiscCalls, DiscSectors;
+	FLOAT DiscMs;
+	WiiDrvDiscReadStats( DiscCalls, DiscSectors, DiscMs );
+	debugf( TEXT("Disc reads: calls=%u sectors=%u peak file readers=%i"), DiscCalls, DiscSectors, FArchiveWiiReader::PeakOpenReaders() );
 	return Engine;
 	unguard;
 }

@@ -10,6 +10,10 @@ Revision history:
 #include "EnginePrivate.h"
 #include "UnRender.h"
 
+#if PLATFORM_WII
+void WiiInputScaleMenuCursor( UViewport* Viewport, UTexture* Texture, FLOAT OrgX, FLOAT OrgY, FLOAT& X, FLOAT& Y, FLOAT& XL, FLOAT& YL );
+#endif
+
 /*-----------------------------------------------------------------------------
 	UCanvas scaled sprites.
 -----------------------------------------------------------------------------*/
@@ -528,13 +532,17 @@ void UCanvas::execDrawTile( FFrame& Stack, RESULT_DECL )
 		Stack.Logf( TEXT("DrawTile: Missing Texture") );
 		return;
 	}
+	FLOAT DrawX = OrgX+CurX, DrawY = OrgY+CurY, DrawXL = XL, DrawYL = YL;
+#if PLATFORM_WII
+	WiiInputScaleMenuCursor( Viewport, Tex, OrgX, OrgY, DrawX, DrawY, DrawXL, DrawYL );
+#endif
 	if( Style!=STY_None ) DrawTile
 	(
 		Tex,
-		OrgX+CurX,
-		OrgY+CurY,
-		XL,
-		YL,
+		DrawX,
+		DrawY,
+		DrawXL,
+		DrawYL,
 		U,
 		V,
 		UL,

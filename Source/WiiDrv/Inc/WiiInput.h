@@ -110,6 +110,8 @@ public:
 	FLOAT IRPitchRange;
 	FLOAT ScaleXYZ;
 	FLOAT ScaleRUV;
+	FLOAT MenuStickSpeed;
+	FLOAT MenuCursorScale;
 };
 
 class UWiiViewport;
@@ -119,6 +121,7 @@ void WiiInputMerge( const FWiiRawPads& Raw, FWiiPadFrame& Frame );
 INT WiiInputScaleIRMouseDelta( FLOAT Delta, FLOAT DeadZone, FLOAT Sensitivity, FLOAT MaxDelta );
 void WiiInputApplyIRRotation( INT BaseYaw, INT BasePitch, FLOAT NX, FLOAT NY, FLOAT YawRange, FLOAT PitchRange, UBOOL Invert, INT& AppliedYaw, INT& AppliedPitch, INT& OutYaw, INT& OutPitch );
 void WiiInputUpdate( UEngine* Engine, UWiiViewport* Viewport, UBOOL Reset );
+void WiiInputScaleMenuCursor( UViewport* Viewport, UTexture* Texture, FLOAT OrgX, FLOAT OrgY, FLOAT& X, FLOAT& Y, FLOAT& XL, FLOAT& YL );
 
 #if defined(UT99WII_INPUT_TEST) || defined(UT99WII_NET_TEST)
 void WiiInputSetTestOverride( FWiiRawPads* Raw );

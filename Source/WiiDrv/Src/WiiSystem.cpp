@@ -68,13 +68,47 @@ static void WPADPowerCallback( s32 Channel )
 	WiiDrvLatchPower();
 }
 
+static DISC_INTERFACE GSDCounted;
+static DISC_INTERFACE GUSBCounted;
+static DWORD GDiscReadCalls = 0;
+static DWORD GDiscReadSectors = 0;
+static u64 GDiscReadTicks = 0;
+
+static bool CountedRead( FN_MEDIUM_READSECTORS Read, sec_t Sector, sec_t Count, void* Buffer )
+{
+	DWORD Start = appCycles();
+	bool Ok = Read( Sector, Count, Buffer );
+	GDiscReadTicks += (DWORD)(appCycles()-Start);
+	++GDiscReadCalls;
+	GDiscReadSectors += Count;
+	return Ok;
+}
+
+static bool SDRead( sec_t Sector, sec_t Count, void* Buffer )
+{
+	return CountedRead( __io_wiisd.readSectors, Sector, Count, Buffer );
+}
+
+static bool USBRead( sec_t Sector, sec_t Count, void* Buffer )
+{
+	return CountedRead( __io_usbstorage.readSectors, Sector, Count, Buffer );
+}
+
+void WiiDrvDiscReadStats( DWORD& Calls, DWORD& Sectors, FLOAT& Ms )
+{
+	Calls = GDiscReadCalls;
+	Sectors = GDiscReadSectors;
+	Ms = (FLOAT)((DOUBLE)GDiscReadTicks * GSecondsPerCycle * 1000.0);
+}
+
 static UBOOL MountDevice( const char* Name, const DISC_INTERFACE* Interface, INT Attempts )
 {
 	for( INT Attempt=0; Attempt<Attempts && !GPowerLatched && !GResetLatched; ++Attempt )
 	{
 		if( Attempt )
 			usleep( 150000 );
-		if( dvmProbeMountDiscIface( Name, Interface, 4, 64 ) )
+		// libfat reads whole cache pages: 8 KB pages fit the reader's small random fills (UTW-41 counts).
+		if( dvmProbeMountDiscIface( Name, Interface, 16, 16 ) )
 			return 1;
 	}
 	return 0;
@@ -83,7 +117,11 @@ static UBOOL MountDevice( const char* Name, const DISC_INTERFACE* Interface, INT
 static UBOOL MountSD()
 {
 	if( !GSDMounted )
-		GSDMounted = MountDevice( "sd", &__io_wiisd, 1 );
+	{
+		GSDCounted = __io_wiisd;
+		GSDCounted.readSectors = SDRead;
+		GSDMounted = MountDevice( "sd", &GSDCounted, 1 );
+	}
 	return GSDMounted;
 }
 
@@ -93,7 +131,9 @@ static UBOOL MountUSB()
 	{
 		// USB drives can take a few seconds to spin up: about 3 s of retries.
 		GUSBTried = 1;
-		GUSBMounted = MountDevice( "usb", &__io_usbstorage, 20 );
+		GUSBCounted = __io_usbstorage;
+		GUSBCounted.readSectors = USBRead;
+		GUSBMounted = MountDevice( "usb", &GUSBCounted, 20 );
 	}
 	return GUSBMounted;
 }

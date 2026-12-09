@@ -362,9 +362,32 @@ void URender::DrawLodMesh
 
 	// Dynamic Face array setup. All faces with valid LOD level get their 3 wedges LOD-processed/morphed,
 	// and these get flagged as processed using the (full sized) WedgePool table.	
+#ifdef PLATFORM_WII
+	struct FWiiFacePool
+	{
+		FMeshFaceSort* Data;
+		INT Count;
+		INT Num() const { return Count; }
+		void Add() { ++Count; }
+		FMeshFaceSort& operator()( INT Index ) { return Data[Index]; }
+	};
+	struct FWiiWedgePool
+	{
+		FMeshWedge* Data;
+		FMeshWedge& operator()( INT Index ) { return Data[Index]; }
+	};
+	FWiiFacePool FacePool;
+	FacePool.Data = New<FMeshFaceSort>( GMem, Mesh->Faces.Num() );
+	FacePool.Count = 0;
+	FWiiWedgePool WedgePool;
+	WedgePool.Data = New<FMeshWedge>( GMem, Mesh->Wedges.Num() );
+	if( Mesh->Wedges.Num() )
+		appMemzero( WedgePool.Data, Mesh->Wedges.Num()*sizeof(FMeshWedge) );
+#else
 	TArray<FMeshFaceSort> FacePool;
 	TArray<FMeshWedge>    WedgePool;
 	WedgePool.AddZeroed( Mesh->Wedges.Num() );
+#endif
 	// Minor kludge: *if* UV==0 and ivertex==0 it will assume an uninitialized one.
 
 	INT MatIndex = -1;
@@ -585,8 +608,16 @@ void URender::DrawLodMesh
 			EnvironmentMap = Owner->Region.Zone->EnvironmentMap;
 		else if( Owner->Level->EnvironmentMap )
 			EnvironmentMap = Owner->Level->EnvironmentMap;
+#ifdef PLATFORM_WII
+		if( EnvironmentMap==NULL )
+		{
+			Mark.Pop();
+			return;
+		}
+#else
 		if( EnvironmentMap==NULL )
 			return;
+#endif
 		check(EnvironmentMap);
 		EnvironmentMap->Lock( EnvironmentInfo, Frame->Viewport->CurrentTime, -1, Frame->Viewport->RenDev );
 

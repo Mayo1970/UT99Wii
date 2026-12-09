@@ -65,10 +65,10 @@ Planned default layout. You can rebind controls in the game options.
 | Alt fire | A | ZL | L | Right mouse button |
 | Jump | C | B (bottom) | A | Space |
 | Crouch | Z | A (right) | B | C |
-| Next weapon | D-pad right | R | Z | Mouse wheel |
-| Previous weapon | D-pad left | L | D-pad left | Mouse wheel |
-| Scores | Minus | Minus | D-pad down | F1 |
-| Talk / console | D-pad down | X (top) | D-pad up | T / ~ |
+| Next weapon | D-pad right | X | X | Mouse wheel |
+| Previous weapon | D-pad left | Y | Y | Mouse wheel |
+| Scores | Minus | Minus | D-pad up | F1 |
+| Talk / console | D-pad down | - | - | T / ~ |
 | Menu | Plus | Plus | Start | Esc |
 | Exit to Homebrew Channel | HOME | HOME | None | None |
 
@@ -77,7 +77,7 @@ Planned default layout. You can rebind controls in the game options.
 - The Wiimote IR pointer moves the menu cursor to the point on the screen where you aim.
 - The sticks also move the cursor. A small tilt moves it slowly; a full tilt moves it at the top speed.
 - To change the feel, add these keys under `[WiiDrv.WiiInput]` in `User.ini`:
-  - `MenuStickSpeed`: top stick speed in pixels per second at 640 pixels wide. Default `900`.
+  - `MenuStickSpeed`: top stick speed in pixels per second at 640 pixels wide. Default `765`.
   - `MenuCursorScale`: size of the menu cursor. Default `1.5`. Use `1` for the original size.
 
 ## Credits

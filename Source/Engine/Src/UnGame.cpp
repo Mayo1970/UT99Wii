@@ -19,6 +19,139 @@
 
 IMPLEMENT_CLASS(UGameEngine);
 
+#ifdef PLATFORM_WII
+ENGINE_API UMusic* GWiiMenuSong = NULL;
+ENGINE_API UBOOL GWiiMenuSongHeld = 0;
+
+static INT WiiPreloadTexture( const TCHAR* Name, INT& Found, UBOOL Root )
+{
+	UTexture* Texture = (UTexture*)UObject::StaticLoadObject( UTexture::StaticClass(), NULL, Name, NULL, LOAD_NoWarn|LOAD_Quiet, NULL );
+	if( !Texture )
+		return 0;
+	Found++;
+	if( Root )
+		Texture->AddToRoot();
+	INT Bytes = 0;
+	for( INT i=0; i<Texture->Mips.Num(); i++ )
+		if( !Texture->Mips(i).DataArray.Num() )
+		{
+			Texture->Mips(i).DataArray.Load();
+			Bytes += Texture->Mips(i).DataArray.Num();
+		}
+	return Bytes;
+}
+
+// The ladder tiles and menu song are used only in Entry, so they are held there and freed on a map load:
+// kept for good they leave the heap too fragmented for a 1.9 MB map song (DM-Pressure).
+static void WiiHoldEntryData( UBOOL Hold, UBOOL Root=0 )
+{
+	guard(WiiHoldEntryData);
+	INT TextureBytes = 0, Textures = 0;
+	for( INT Row=1; Row<=3; Row++ )
+		for( INT Col=1; Col<=4; Col++ )
+		{
+			FString Name = FString::Printf( TEXT("UTMenu.Skins.CC%i%i"), Row, Col );
+			if( Hold )
+				TextureBytes += WiiPreloadTexture( *Name, Textures, Root );
+			else if( UTexture* Texture = FindObject<UTexture>( NULL, *Name ) )
+				for( INT i=0; i<Texture->Mips.Num(); i++ )
+				{
+					Texture->Mips(i).DataArray.Unload();
+					Texture->Mips(i).DataPtr = NULL;
+				}
+		}
+	if( !GWiiMenuSong )
+		return;
+	GWiiMenuSongHeld = Hold;
+	if( Hold )
+		GWiiMenuSong->Data.Load();
+	else
+		GWiiMenuSong->Data.Unload();
+	if( Hold )
+		debugf( NAME_Init, TEXT("Wii entry hold: textures=%i/%iK song=%iK"), Textures, TextureBytes/1024, GWiiMenuSong->Data.Num()/1024 );
+	unguard;
+}
+
+// The GX upload unloads these sources, so each first HUD draw or menu open in a match read SD (30-80 ms).
+// Held only between map loads, so the load peak stays the same.
+static const TCHAR* GWiiPlayTextures[] =
+{
+	TEXT("Botpack.Icons.HudElements1"), TEXT("Botpack.Icons.HUDWeapons"), TEXT("Botpack.Icons.RReticle"),
+	TEXT("Botpack.LadrStatic.Static.Static_A00"), TEXT("Botpack.LadrStatic.Static.Static_A01"),
+	TEXT("Botpack.LadrStatic.Static.Static_A02"), TEXT("Botpack.LadrStatic.Static.Static_A03"),
+	TEXT("LadderFonts.UTLadder10.Texture34"), TEXT("LadderFonts.UTLadder18.Texture38"), TEXT("LadderFonts.UTLadder20.Texture40"),
+	TEXT("UMenu.Icons.MenuBlack"), TEXT("UMenu.Icons.BlueActiveFrame"), TEXT("UMenu.Icons.BlueClientArea"),
+	TEXT("UMenu.Icons.BlueMisc"), TEXT("UMenu.Icons.BlueButton"), TEXT("UMenu.Icons.BlueBarTile"),
+	TEXT("UMenu.Icons.BlueBarL"), TEXT("UMenu.Icons.BlueBarInM"), TEXT("UMenu.Icons.BlueBarInR"),
+	TEXT("UMenu.Icons.BlueBarOutL"), TEXT("UMenu.Icons.BlueBarOutM"), TEXT("UMenu.Icons.BlueBarOutR"),
+	TEXT("UMenu.Icons.BlueMenuTL"), TEXT("UMenu.Icons.BlueMenuBR"), TEXT("UMenu.Icons.BlueMenuLine"),
+	TEXT("UMenu.Icons.BlueMenuHL"), TEXT("UMenu.Icons.BlueMenuHM"), TEXT("UMenu.Icons.BlueMenuArea"),
+	TEXT("UWindow.Icons.ChkChecked"), TEXT("UWindow.Icons.MouseCursor"), TEXT("UWindow.BlackTexture"),
+	TEXT("UWindowFonts.Tahoma10.Texture0"), TEXT("UWindowFonts.TahomaB10.Texture11"),
+};
+
+static void WiiHoldPlayData( UBOOL Hold )
+{
+	guard(WiiHoldPlayData);
+	static UBOOL Rooted = 0;
+	INT TextureBytes = 0, Textures = 0;
+	for( INT n=0; n<ARRAY_COUNT(GWiiPlayTextures); n++ )
+	{
+		if( Hold )
+			TextureBytes += WiiPreloadTexture( GWiiPlayTextures[n], Textures, !Rooted );
+		else if( UTexture* Texture = FindObject<UTexture>( NULL, GWiiPlayTextures[n] ) )
+			for( INT i=0; i<Texture->Mips.Num(); i++ )
+			{
+				Texture->Mips(i).DataArray.Unload();
+				Texture->Mips(i).DataPtr = NULL;
+			}
+	}
+	if( Hold )
+	{
+		Rooted = 1;
+		debugf( NAME_Init, TEXT("Wii play hold: textures=%i/%i new=%iK"), Textures, ARRAY_COUNT(GWiiPlayTextures), TextureBytes/1024 );
+	}
+	unguard;
+}
+
+// First use of the menu backdrop, ladder tiles, setup mesh and menu song reads SD in one frame (270-420 ms).
+// Read them behind the boot screen; the backdrop and mesh stay, so a GX cache flush costs no SD reads.
+static void WiiPreloadMenuData( const FURL& DefaultURL )
+{
+	guard(WiiPreloadMenuData);
+	INT TextureBytes = 0, Textures = 0, MeshBytes = 0;
+	// Menu backdrop is 4x3 tiles.
+	for( INT Row=1; Row<=4; Row++ )
+		for( INT Col=1; Col<=3; Col++ )
+			TextureBytes += WiiPreloadTexture( *FString::Printf(TEXT("UMenu.Icons.Bg%i%i"),Row,Col), Textures, 1 );
+	UClass* PlayerClass = UObject::StaticLoadClass( APawn::StaticClass(), NULL,
+		DefaultURL.GetOption(TEXT("Class="),TEXT("Botpack.TMale1")), NULL, LOAD_NoWarn|LOAD_Quiet, NULL );
+	UStrProperty* MeshProp = PlayerClass ? FindField<UStrProperty>( PlayerClass, TEXT("SelectionMesh") ) : NULL;
+	if( MeshProp && PlayerClass->Defaults.Num() )
+	{
+		FString& MeshName = *(FString*)&PlayerClass->Defaults(MeshProp->Offset);
+		UMesh* Mesh = MeshName.Len() ? (UMesh*)UObject::StaticLoadObject( UMesh::StaticClass(), NULL, *MeshName, NULL, LOAD_NoWarn|LOAD_Quiet, NULL ) : NULL;
+		if( Mesh )
+		{
+			Mesh->AddToRoot();
+			Mesh->Verts.Load();
+			Mesh->Tris.Load();
+			Mesh->Connects.Load();
+			Mesh->VertLinks.Load();
+			MeshBytes = Mesh->Verts.Num()*sizeof(FMeshVert) + Mesh->Tris.Num()*sizeof(FMeshTri)
+				+ Mesh->Connects.Num()*sizeof(FMeshVertConnect) + Mesh->VertLinks.Num()*sizeof(INT);
+		}
+	}
+	// Same name the UTMenu script passes to DynamicLoadObject.
+	GWiiMenuSong = (UMusic*)UObject::StaticLoadObject( UMusic::StaticClass(), NULL, TEXT("utmenu23.utmenu23"), NULL, LOAD_NoWarn|LOAD_Quiet, NULL );
+	if( GWiiMenuSong )
+		GWiiMenuSong->AddToRoot();
+	debugf( NAME_Init, TEXT("Wii menu preload: textures=%i/%iK mesh=%iK"), Textures, TextureBytes/1024, MeshBytes/1024 );
+	WiiHoldEntryData( 1, 1 );
+	unguard;
+}
+#endif
+
 /*-----------------------------------------------------------------------------
 	cleanup!!
 -----------------------------------------------------------------------------*/
@@ -226,6 +359,9 @@ void UGameEngine::Init()
 		InitAudio();
 		if( Audio )
 			Audio->SetViewport( Viewport );
+#ifdef PLATFORM_WII
+		WiiPreloadMenuData( DefaultURL );
+#endif
 	}
 	debugf( NAME_Init, TEXT("Game engine initialized") );
 
@@ -515,6 +651,9 @@ UBOOL UGameEngine::Browse( FURL URL, const TMap<FString,FString>* TravelInfo, FS
 		}
 		NotifyLevelChange();
 		GLevel = GEntry;
+#ifdef PLATFORM_WII
+		WiiHoldEntryData( 1 );
+#endif
 		GLevel->GetLevelInfo()->LevelAction = LEVACT_None;
 		check(Client && Client->Viewports.Num());
 		MatchViewportsToActors( Client, GLevel, URL );
@@ -657,12 +796,23 @@ ULevel* UGameEngine::LoadMap( const FURL& URL, UPendingLevel* Pending, const TMa
 		APlayerPawn* PP = Client->Viewports(0)->Actor;
 		if( PP )
 			PP->bShowMenu = 0;
+#ifdef PLATFORM_WII
+		// A precache held back by the menu would run here for the old level, and the flush below discards it.
+		for( INT i=0; i<Client->Viewports.Num(); i++ )
+			if( Client->Viewports(i)->RenDev )
+				Client->Viewports(i)->RenDev->PrecacheOnFlip = 0;
+#endif
 		PaintProgress();
 		if( Audio )
 			Audio->SetViewport( Audio->GetViewport() );
 		GLevel->GetLevelInfo()->LevelAction = LEVACT_None;
 	}
 	unguard;
+
+#ifdef PLATFORM_WII
+	// SaveConfig defers SD ini writes to here, behind the loading screen.
+	GConfig->Flush( 0 );
+#endif
 
 	// Get network package map.
 	UPackageMap* PackageMap = NULL;
@@ -731,6 +881,15 @@ ULevel* UGameEngine::LoadMap( const FURL& URL, UPendingLevel* Pending, const TMa
 		return NULL;
 	}
 	unguard;
+#ifdef PLATFORM_WII
+	WiiHoldEntryData( 0 );
+	WiiHoldPlayData( 0 );
+	// Frees the old map's held texture sources before the new map allocates, so its song finds a large block.
+	if( Client )
+		for( INT i=0; i<Client->Viewports.Num(); i++ )
+			if( Client->Viewports(i)->RenDev )
+				Client->Viewports(i)->RenDev->Flush( 0 );
+#endif
 
 	// Notify of the level change, before we dissociate Viewport actors
 	guard(NotifyLevelChange);
@@ -1151,6 +1310,7 @@ ULevel* UGameEngine::LoadMap( const FURL& URL, UPendingLevel* Pending, const TMa
 
 	// Successfully started local level.
 #ifdef PLATFORM_WII
+	WiiHoldPlayData( 1 );
 	appWiiMemLog( *GLog, *URL.Map );
 #endif
 	return GLevel;

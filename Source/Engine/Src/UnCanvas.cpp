@@ -379,9 +379,26 @@ void VARARGS UCanvas::WrappedPrint( ERenderStyle Style, INT& XL, INT& YL, UFont*
 		// Sucessfully split this line, now draw it.
 		if( Style!=STY_None && OrgY+CurY<Frame->Y && OrgY+CurY+CleanYL>0 )
 		{
+#ifdef PLATFORM_WII
+			INT LineX = Center ? (INT) (CurX+(ClipX-CleanXL)/2) : (INT) (CurX);
+			if( iCleanWordEnd<512 )
+			{
+				TCHAR TextLine[512];
+				for( INT i=0; i<iCleanWordEnd; ++i )
+					TextLine[i] = Text[i];
+				TextLine[iCleanWordEnd] = 0;
+				LineX += DrawString( PolyFlags, this, Font, LineX, (INT) CurY, TextLine, DrawColor, 0, 0 );
+			}
+			else
+			{
+				FString TextLine(Text);
+				LineX += DrawString( PolyFlags, this, Font, LineX, (INT) CurY, *(TextLine.Left(iCleanWordEnd)), DrawColor, 0, 0 );
+			}
+#else
 			FString TextLine(Text);
 			INT LineX = Center ? (INT) (CurX+(ClipX-CleanXL)/2) : (INT) (CurX);
 			LineX += DrawString( PolyFlags, this, Font, LineX, (INT) CurY, *(TextLine.Left(iCleanWordEnd)), DrawColor, 0, 0 );
+#endif
 			CurX = LineX;
 		}
 
@@ -479,7 +496,11 @@ void UCanvas::execStrLen( FFrame& Stack, RESULT_DECL )
 	OldCurY = (INT) CurY;
 	CurX = 0;
 	CurY = 0;
+#ifdef PLATFORM_WII
+	WrappedPrint( STY_None, XLi, YLi, Font, 0, *InText );
+#else
 	WrappedStrLenf( Font, XLi, YLi, TEXT("%s"), *InText );
+#endif
 	CurY = OldCurY;
 	CurX = OldCurX;
 	*XL = XLi;

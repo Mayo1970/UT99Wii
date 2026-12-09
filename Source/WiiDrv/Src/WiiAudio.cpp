@@ -1,6 +1,8 @@
 #include "WiiAudio.h"
-
 #include <string.h>
+
+extern ENGINE_API UMusic* GWiiMenuSong;
+extern ENGINE_API UBOOL GWiiMenuSongHeld;
 
 extern "C" void* WiiXmpMalloc( size_t Size )
 {
@@ -248,9 +250,31 @@ void UWiiAudioSubsystem::SetViewport( UViewport* InViewport )
 	if( ChangedViewport && Viewport->Actor && Viewport->Actor->Song
 	&& Viewport->Actor->Transition==MTRAN_None )
 		Viewport->Actor->Transition = MTRAN_Instant;
+	// Reading a song from SD on its first update stalls the first frame of a map by about 500 ms.
+	UMusic* Song = Viewport->Actor ? Viewport->Actor->Song : NULL;
+	if( Song && !Song->Handle )
+	{
+		if( CurrentMusic && CurrentMusic!=Song )
+			UnregisterMusic( CurrentMusic );
+		LoadMusic( Song );
+	}
 	for( TObjectIterator<USound> It; It; ++It )
 		if( It->Handle != WiiAudioRegistering )
 			RegisterSound( *It );
+	unguard;
+}
+
+void UWiiAudioSubsystem::LoadMusic( UMusic* Music )
+{
+	guard(UWiiAudioSubsystem::LoadMusic);
+	Music->Data.Load();
+	void* Context = Music->Data.Num() ? WiiAudioMusicLoad( &Music->Data(0), Music->Data.Num() ) : NULL;
+	// Entry holds the menu song in RAM: re-reading it from SD stalls the menu by 350 ms.
+	if( Music!=GWiiMenuSong || !GWiiMenuSongHeld )
+		Music->Data.Unload();
+	Music->Handle = Context ? Context : (void*)WiiAudioBadMusic;
+	if( !Context )
+		debugf( NAME_DevMusic, TEXT("Wii audio cannot load %s"), Music->GetFullName() );
 	unguard;
 }
 
@@ -637,15 +661,7 @@ void UWiiAudioSubsystem::Update( FPointRegion Region, FCoords& Coords )
 			CurrentMusic = Player->Song;
 			CurrentSection = Player->SongSection;
 			if( CurrentMusic && !CurrentMusic->Handle )
-			{
-				CurrentMusic->Data.Load();
-				void* Context = CurrentMusic->Data.Num()
-					? WiiAudioMusicLoad( &CurrentMusic->Data(0), CurrentMusic->Data.Num() ) : NULL;
-				CurrentMusic->Data.Unload();
-				CurrentMusic->Handle = Context ? Context : (void*)WiiAudioBadMusic;
-				if( !Context )
-					debugf( NAME_DevMusic, TEXT("Wii audio cannot load %s"), CurrentMusic->GetFullName() );
-			}
+				LoadMusic( CurrentMusic );
 			if( CurrentMusic && CurrentMusic->Handle!=WiiAudioBadMusic )
 			{
 				if( CurrentSection==255 )

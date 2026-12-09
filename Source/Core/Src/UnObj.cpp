@@ -933,7 +933,10 @@ void UObject::SaveConfig( DWORD Flags, const TCHAR* InFilename )
 			}
 		}
 	}
+#ifndef PLATFORM_WII
+	// Each SD ini write stalls the Wii menus 150-300 ms; UGameEngine::LoadMap and exit write them there.
 	GConfig->Flush( 0 );
+#endif
 	UClass* BaseClass;
 	for( BaseClass=GetClass(); BaseClass->GetSuperClass(); BaseClass=BaseClass->GetSuperClass() )
 		if( !(BaseClass->GetSuperClass()->ClassFlags & CLASS_Config) )

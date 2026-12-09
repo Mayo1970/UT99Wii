@@ -85,9 +85,21 @@ void FGlobalRandoms::Tick( FLOAT TimeSeconds )
 	// *(int*)&result = (*(int*)&temp & 0xff800000) | (randombits & 0x007fffff);
 
 	// Regenerate all random bases for temporally discontinuous random numbers.
+#ifdef PLATFORM_WII
+	// Re-roll at most 30 times a second: at 60 fps flickering lights strobe twice as fast as at 30 fps.
+	static DWORD LastBaseTicks = 0xffffffff;
+	DWORD BaseTicks = DWORD (TimeSeconds * 30.0);
+	if( BaseTicks!=LastBaseTicks )
+	{
+		LastBaseTicks = BaseTicks;
+		for( int i=0; i<N_RANDS; i++ )
+			RandomBases[i] = appFrand();
+	}
+#else
 	for( int i=0; i<N_RANDS; i++ )
 		RandomBases[i] = appFrand();
-	
+#endif
+
 	// Update range of random numbers.
 	if( ((DWORD)((ServerTicks - LastTicks) * RAND_CYCLE) < N_RANDS) && LastTicks )
 	{

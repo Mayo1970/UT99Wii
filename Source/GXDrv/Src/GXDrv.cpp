@@ -80,11 +80,15 @@ UGXRenderDevice::UGXRenderDevice()
 , Locked(0)
 , PendingPresent(0)
 , NeedsClear(0)
+#ifdef PLATFORM_WII
+, PrecacheSourceBytes(0)
+#endif
 {}
 
 UBOOL UGXRenderDevice::Init( UViewport* InViewport, INT NewX, INT NewY, INT NewColorBytes, UBOOL Fullscreen )
 {
 	guard(UGXRenderDevice::Init);
+	InvalidateGouraudState();
 	Viewport = InViewport;
 	Width = NewX;
 	Height = NewY;
@@ -131,6 +135,7 @@ UBOOL UGXRenderDevice::SetRes( INT NewX, INT NewY, INT NewColorBytes, UBOOL Full
 void UGXRenderDevice::Exit()
 {
 	guard(UGXRenderDevice::Exit);
+	InvalidateGouraudState();
 #ifdef WII_PROFILE
 	TCHAR Line[512];
 	TextureCache.GetStatsLine( Line );
@@ -142,6 +147,7 @@ void UGXRenderDevice::Exit()
 #ifdef PLATFORM_WII
 	if( GWiiDynamicLoadNotify==QueueDynamicTexture )
 		GWiiDynamicLoadNotify = NULL;
+	ReleasePrecacheSources();
 #endif
 	TextureCache.Flush();
 	Locked = 0;
@@ -153,6 +159,10 @@ void UGXRenderDevice::Exit()
 void UGXRenderDevice::Flush( UBOOL AllowPrecache )
 {
 	guard(UGXRenderDevice::Flush);
+	InvalidateGouraudState();
+#ifdef PLATFORM_WII
+	ReleasePrecacheSources();
+#endif
 	TextureCache.Flush();
 	if( AllowPrecache && UsePrecache && !GIsEditor )
 		PrecacheOnFlip = 1;

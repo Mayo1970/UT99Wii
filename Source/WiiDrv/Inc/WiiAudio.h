@@ -123,6 +123,7 @@ private:
 	INT FreeSlot;
 	UBOOL Initialized;
 	void ClampConfig();
+	void LoadMusic( UMusic* Music );
 	void StopSound( INT Index );
 	FLOAT SoundPriority( FVector Location, FLOAT Volume, FLOAT Radius ) const;
 };

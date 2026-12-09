@@ -25,7 +25,7 @@ The output is in `dist/apps/ut99wii/`.
 There are two builds:
 
 - Release (default): does not write a log file.
-- Debug: add `WII_DEBUG=1` to the command. It writes `ut99wii.log`. The output is in `dist-debug/apps/ut99wii/`.
+- Profile: use `prof` instead of `dist` in the command. It writes `ut99wii.log`. The output is in `dist-prof/apps/ut99wii/`.
 
 ## Install
 

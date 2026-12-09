@@ -1,6 +1,7 @@
 #include "GXDrv.h"
 #include "WiiVideo.h"
 #include "FWiiProfile.h"
+#include "FMallocWii.h"
 
 #include <gccore.h>
 #include <math.h>
@@ -55,6 +56,11 @@ namespace
 		FLOAT RProjZ, Aspect, RFX2, RFY2, FX2, FY2, ScaleX, ScaleY;
 		FPlane ColorMod;
 		INT NumColors, NumCoords;
+		UBOOL GouraudValid;
+		UTexture* GouraudTexture;
+		QWORD GouraudCacheID, GouraudPaletteCacheID;
+		INT GouraudUSize, GouraudVSize, GouraudNumMips;
+		DWORD GouraudFormat, GouraudPolyFlags, GouraudProgram;
 	} GState;
 
 	struct FGXMapping
@@ -89,6 +95,12 @@ namespace
 		GState.Blend = GState.Z = GState.Color = GState.Masked = GXSTATE_None;
 		GState.Program = GXPROG_None;
 		GState.SceneValid = 0;
+		GState.GouraudValid = 0;
+	}
+
+	void ClearGouraudCacheKey()
+	{
+		GState.GouraudValid = 0;
 	}
 
 	BYTE ToByte( FLOAT Value )
@@ -342,9 +354,16 @@ namespace
 	}
 
 	// Whole repeats are taken off, because GX loses texel precision far from zero.
-	FLOAT RepeatBase( FLOAT Min )
+	inline FLOAT RepeatBase( FLOAT Min )
 	{
-		return floorf( Min );
+		if( Min!=Min )
+			return 0.f;
+		if( Min>-8388608.f && Min<8388608.f )
+		{
+			INT i = (INT)Min;
+			return (FLOAT)(Min<(FLOAT)i ? i-1 : i);
+		}
+		return Min;
 	}
 
 	void SendTilePosition( FLOAT X, FLOAT Y, FLOAT Z )
@@ -470,6 +489,7 @@ namespace
 	// Clears the safe area to the far plane with a quad: GX has no clear outside the EFB copy.
 	void DrawClear( const FPlane& Color, UBOOL ClearColor )
 	{
+		ClearGouraudCacheKey();
 		FlushVertexBatch();
 		INT SafeX, SafeY, SafeWidth, SafeHeight;
 		WiiVideoGetSafeAreaRect( &SafeX, &SafeY, &SafeWidth, &SafeHeight );
@@ -581,14 +601,15 @@ static DWORD GPrecacheCycles;
 void UGXRenderDevice::Lock( FPlane FlashScale, FPlane FlashFog, FPlane ScreenClear, DWORD RenderLockFlags, BYTE* HitData, INT* HitSize )
 {
 	guard(UGXRenderDevice::Lock);
+	InvalidateGouraudState();
 	FlushBatch();
 #ifdef WII_PROFILE
 	if( GPrecacheCalls )
 	{
 		TCHAR Line[512];
 		TextureCache.GetStatsLine( Line );
-		debugf( TEXT("PROFPRECACHE calls=%i skipped=%i ms=%.1f free=%u %s"), GPrecacheCalls, GPrecacheSkipped,
-			GPrecacheCycles*GSecondsPerCycle*1000.0, (unsigned)TextureCache.FreeBytes(), Line );
+		debugf( TEXT("PROFPRECACHE calls=%i skipped=%i source=%iK ms=%.1f free=%u %s"), GPrecacheCalls, GPrecacheSkipped,
+			PrecacheSourceBytes/1024, GPrecacheCycles*GSecondsPerCycle*1000.0, (unsigned)TextureCache.FreeBytes(), Line );
 		GPrecacheCalls = GPrecacheSkipped = 0;
 		GPrecacheCycles = 0;
 	}
@@ -643,6 +664,7 @@ void UGXRenderDevice::Lock( FPlane FlashScale, FPlane FlashFog, FPlane ScreenCle
 void UGXRenderDevice::Unlock( UBOOL Blit )
 {
 	guard(UGXRenderDevice::Unlock);
+	InvalidateGouraudState();
 	FlushBatch();
 	Locked = 0;
 	PendingPresent = Blit;
@@ -653,6 +675,7 @@ void UGXRenderDevice::Unlock( UBOOL Blit )
 void UGXRenderDevice::SetSceneNode( FSceneNode* Frame )
 {
 	guard(UGXRenderDevice::SetSceneNode);
+	InvalidateGouraudState();
 	if( Locked )
 		SetScene( Frame );
 	unguard;
@@ -660,13 +683,20 @@ void UGXRenderDevice::SetSceneNode( FSceneNode* Frame )
 
 void UGXRenderDevice::FlushBatch()
 {
+	InvalidateGouraudState();
 	FlushVertexBatch();
 	TextureCache.EndBatch();
+}
+
+void UGXRenderDevice::InvalidateGouraudState()
+{
+	ClearGouraudCacheKey();
 }
 
 void UGXRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surface, FSurfaceFacet& Facet )
 {
 	guard(UGXRenderDevice::DrawComplexSurface);
+	InvalidateGouraudState();
 #ifdef WII_PROFILE
 	WII_PROFILE_DRAW_SCOPE;
 #endif
@@ -767,11 +797,39 @@ void UGXRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info,
 
 	UBOOL Modulated = (PolyFlags & PF_Modulated)!=0;
 	UBOOL Fog = (PolyFlags & (PF_RenderFog|PF_Translucent|PF_Modulated))==PF_RenderFog;
-	TextureCache.BeginDraw();
-	TextureCache.Bind( GXMAP_Base, Info, PolyFlags & (PF_Masked|PF_NoSmooth) );
-	SetBlend( PolyFlags );
-	SetProgram( Modulated ? GXPROG_Texture : Fog ? GXPROG_GouraudFog : GXPROG_TextureLight );
-	TextureCache.BeginBatch();
+	DWORD Program = Modulated ? GXPROG_Texture : Fog ? GXPROG_GouraudFog : GXPROG_TextureLight;
+	UBOOL RealtimeChanged = Info.bRealtimeChanged;
+	UBOOL SameState = GState.GouraudValid && !RealtimeChanged
+		&& GState.GouraudTexture==Info.Texture
+		&& GState.GouraudCacheID==Info.CacheID
+		&& GState.GouraudPaletteCacheID==Info.PaletteCacheID
+		&& GState.GouraudUSize==Info.USize && GState.GouraudVSize==Info.VSize
+		&& GState.GouraudNumMips==Info.NumMips && GState.GouraudFormat==(DWORD)Info.Format
+		&& GState.GouraudPolyFlags==PolyFlags && GState.GouraudProgram==Program;
+	if( !SameState )
+	{
+		InvalidateGouraudState();
+		TextureCache.BeginDraw();
+		UBOOL Bound = TextureCache.Bind( GXMAP_Base, Info, PolyFlags & (PF_Masked|PF_NoSmooth) );
+		if( !Bound )
+			InvalidateGouraudState();
+		SetBlend( PolyFlags );
+		SetProgram( Program );
+		TextureCache.BeginBatch();
+		if( Bound && !RealtimeChanged )
+		{
+			GState.GouraudTexture = Info.Texture;
+			GState.GouraudCacheID = Info.CacheID;
+			GState.GouraudPaletteCacheID = Info.PaletteCacheID;
+			GState.GouraudUSize = Info.USize;
+			GState.GouraudVSize = Info.VSize;
+			GState.GouraudNumMips = Info.NumMips;
+			GState.GouraudFormat = (DWORD)Info.Format;
+			GState.GouraudPolyFlags = PolyFlags;
+			GState.GouraudProgram = Program;
+			GState.GouraudValid = 1;
+		}
+	}
 
 	FLOAT UMult = 1.f/(Info.UScale*Info.USize), VMult = 1.f/(Info.VScale*Info.VSize);
 	FLOAT MinU = Pts[0]->U, MinV = Pts[0]->V;
@@ -805,6 +863,7 @@ void UGXRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info,
 void UGXRenderDevice::DrawTile( FSceneNode* Frame, FTextureInfo& Info, FLOAT X, FLOAT Y, FLOAT XL, FLOAT YL, FLOAT U, FLOAT V, FLOAT UL, FLOAT VL, FSpanBuffer* Span, FLOAT Z, FPlane Color, FPlane Fog, DWORD PolyFlags )
 {
 	guard(UGXRenderDevice::DrawTile);
+	InvalidateGouraudState();
 #ifdef WII_PROFILE
 	WII_PROFILE_DRAW_SCOPE;
 #endif
@@ -858,6 +917,7 @@ void UGXRenderDevice::DrawTile( FSceneNode* Frame, FTextureInfo& Info, FLOAT X, 
 void UGXRenderDevice::Draw2DLine( FSceneNode* Frame, FPlane Color, DWORD LineFlags, FVector P1, FVector P2 )
 {
 	guard(UGXRenderDevice::Draw2DLine);
+	InvalidateGouraudState();
 #ifdef WII_PROFILE
 	WII_PROFILE_DRAW_SCOPE;
 #endif
@@ -881,6 +941,7 @@ void UGXRenderDevice::Draw2DLine( FSceneNode* Frame, FPlane Color, DWORD LineFla
 void UGXRenderDevice::Draw2DPoint( FSceneNode* Frame, FPlane Color, DWORD LineFlags, FLOAT X1, FLOAT Y1, FLOAT X2, FLOAT Y2, FLOAT Z )
 {
 	guard(UGXRenderDevice::Draw2DPoint);
+	InvalidateGouraudState();
 #ifdef WII_PROFILE
 	WII_PROFILE_DRAW_SCOPE;
 #endif
@@ -906,6 +967,7 @@ void UGXRenderDevice::Draw2DPoint( FSceneNode* Frame, FPlane Color, DWORD LineFl
 void UGXRenderDevice::EndFlash()
 {
 	guard(UGXRenderDevice::EndFlash);
+	InvalidateGouraudState();
 #ifdef WII_PROFILE
 	WII_PROFILE_DRAW_SCOPE;
 #endif
@@ -930,6 +992,7 @@ void UGXRenderDevice::EndFlash()
 void UGXRenderDevice::ClearZ( FSceneNode* Frame )
 {
 	guard(UGXRenderDevice::ClearZ);
+	InvalidateGouraudState();
 #ifdef WII_PROFILE
 	WII_PROFILE_DRAW_SCOPE;
 #endif
@@ -941,6 +1004,7 @@ void UGXRenderDevice::ClearZ( FSceneNode* Frame )
 void UGXRenderDevice::ReadPixels( FColor* Pixels )
 {
 	guard(UGXRenderDevice::ReadPixels);
+	InvalidateGouraudState();
 	FlushBatch();
 	if( !Pixels )
 		return;
@@ -1010,9 +1074,57 @@ void UGXRenderDevice::ReadPixels( FColor* Pixels )
 	unguard;
 }
 
+// The cache is full: an SD read on first draw stalls 20-40 ms per texture, so keep the source mips in RAM.
+// Up to 4 MB, and only while 6 MB of heap stay free for the map's own allocations.
+void UGXRenderDevice::PrecacheSource( FTextureInfo& Info )
+{
+	guard(UGXRenderDevice::PrecacheSource);
+	if( !Info.Texture || Info.bParametric || Info.bRealtime || PrecacheSourceBytes>=4*1024*1024 )
+		return;
+	if( appWiiMalloc().Mem1Free()+appWiiMalloc().Mem2Free() < 6u*1024u*1024u )
+		return;
+	INT Loaded = 0;
+	for( INT i=0; i<Info.NumMips; ++i )
+	{
+		FMipmap* Mip = (FMipmap*)Info.Mips[i];
+		if( Mip && !Mip->DataArray.Num() )
+		{
+			Mip->DataArray.Load();
+			Loaded += Mip->DataArray.Num();
+		}
+	}
+	if( Loaded )
+	{
+		FWiiDynamicTextureEntry Entry = { (INT)Info.Texture->GetIndex(), Info.Texture };
+		PrecacheSources.AddItem( Entry );
+		PrecacheSourceBytes += Loaded;
+	}
+	unguard;
+}
+
+void UGXRenderDevice::ReleasePrecacheSources()
+{
+	guard(UGXRenderDevice::ReleasePrecacheSources);
+	for( INT i=0; i<PrecacheSources.Num(); ++i )
+	{
+		UTexture* Tex = PrecacheSources(i).Texture;
+		if( UObject::GetIndexedObject(PrecacheSources(i).Index)!=Tex )
+			continue;
+		for( INT k=0; k<Tex->Mips.Num(); ++k )
+		{
+			Tex->Mips(k).DataArray.Unload();
+			Tex->Mips(k).DataPtr = NULL;
+		}
+	}
+	PrecacheSources.Empty();
+	PrecacheSourceBytes = 0;
+	unguard;
+}
+
 void UGXRenderDevice::PrecacheTexture( FTextureInfo& Info, DWORD PolyFlags )
 {
 	guard(UGXRenderDevice::PrecacheTexture);
+	InvalidateGouraudState();
 #ifdef WII_PROFILE
 	++GPrecacheCalls;
 	DWORD Start = appCycles();
@@ -1023,6 +1135,7 @@ void UGXRenderDevice::PrecacheTexture( FTextureInfo& Info, DWORD PolyFlags )
 #ifdef WII_PROFILE
 		++GPrecacheSkipped;
 #endif
+		PrecacheSource( Info );
 		return;
 	}
 	TextureCache.BeginDraw();

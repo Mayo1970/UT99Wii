@@ -2690,14 +2690,46 @@ struct FCoronaLight
 	FLOAT   Bright;
 };
 #define MAX_CORONA_LIGHTS 32
+#ifdef PLATFORM_WII
+struct FWiiCoronaVisibility
+{
+	AActor* Light;
+	ULevel* Level;
+	DOUBLE Time;
+	UBOOL Visible;
+};
+static FWiiCoronaVisibility GWiiCoronaVisibility[64];
+#endif
 static void GAddCorona( FSceneNode* Frame, FCoronaLight* CoronaLights, INT& iFree, AActor* Light, FLOAT Delta )
 {
 	FCheckResult Hit;
+#ifdef PLATFORM_WII
+	UBOOL Visible = 0;
+	if( Light->bCorona && Light->Skin && !Light->bDeleteMe )
+	{
+		ULevel* Level = Frame->Level;
+		DOUBLE CurrentTime = Frame->Viewport->CurrentTime;
+		INT CacheIndex = (INT)(((uintptr_t)Light >> 4) & 63);
+		FWiiCoronaVisibility& Cached = GWiiCoronaVisibility[CacheIndex];
+		if( Cached.Light==Light && Cached.Level==Level && CurrentTime>=Cached.Time && CurrentTime-Cached.Time<0.05 )
+			Visible = Cached.Visible;
+		else
+		{
+			Visible = Level->SingleLineCheck( Hit, NULL, Light->Location, Frame->Coords.Origin, TRACE_VisBlocking, FVector(0,0,0) );
+			Cached.Light = Light;
+			Cached.Level = Level;
+			Cached.Time = CurrentTime;
+			Cached.Visible = Visible;
+		}
+	}
+	if( Visible )
+#else
 	if
 	(	Light->bCorona
 	&&	Light->Skin
 	&& !Light->bDeleteMe
 	&&  Frame->Level->SingleLineCheck( Hit, NULL, Light->Location, Frame->Coords.Origin, TRACE_VisBlocking, FVector(0,0,0) ) )
+#endif
 	{
 		INT i;
 		for( i=0; i<MAX_CORONA_LIGHTS; i++ )

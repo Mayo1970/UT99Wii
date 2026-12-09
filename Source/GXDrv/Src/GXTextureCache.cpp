@@ -130,6 +130,7 @@ struct FGXTextureCache::FEntry
 	UBOOL HasContentHash;
 	UBOOL FogClear;
 	UBOOL InUse;
+	UBOOL Cheap;
 };
 
 FGXTextureCache::FGXTextureCache()
@@ -417,6 +418,17 @@ void FGXTextureCache::Remove( FEntry* Entry )
 
 UBOOL FGXTextureCache::EvictOne( FEntry* Except )
 {
+	// Evict entries rebuilt from RAM first: plain LRU evicted world textures that then stalled on SD reads.
+	INT Scanned = 0;
+	for( FEntry* Entry=LruTail; Entry && Scanned<512; Entry=Entry->LruPrev, ++Scanned )
+		if( Entry->Cheap && Entry!=Except && Entry->LastFrameTouched && Entry->LastFrameTouched+30<CurrentFrameSerial && !IsDrawBound(Entry) )
+		{
+			FlushPending();
+			Remove( Entry );
+			++Stats.Evictions;
+			WII_PROFILE_GX_EVICTION();
+			return 1;
+		}
 	for( FEntry* Entry=LruTail; Entry; Entry=Entry->LruPrev )
 		if( Entry!=Except && !IsDrawBound(Entry) )
 		{
@@ -527,27 +539,6 @@ void FGXTextureCache::Flush()
 	FrameBytesTouched = 0;
 	CurrentFrameSerial = 1;
 	unguard;
-}
-
-void FGXTextureCache::BeginDraw()
-{
-	for( INT i=0; i<TexMapCount; ++i )
-		DrawTextures[i] = DrawTLUTs[i] = NULL;
-}
-
-void FGXTextureCache::BeginBatch()
-{
-	for( INT i=0; i<TexMapCount; ++i )
-	{
-		BatchTextures[i] = DrawTextures[i];
-		BatchTLUTs[i] = DrawTLUTs[i];
-	}
-}
-
-void FGXTextureCache::EndBatch()
-{
-	for( INT i=0; i<TexMapCount; ++i )
-		BatchTextures[i] = BatchTLUTs[i] = NULL;
 }
 
 void FGXTextureCache::EndFrame()
@@ -690,6 +681,7 @@ UBOOL FGXTextureCache::UploadTexture( FEntry* Entry, FTextureInfo& Info, EGXText
 	}
 	// Pawn skins are evicted in play; reloading their mips from SD stalls a frame by about 50 ms per bot.
 	UBOOL KeepSource = Info.Texture && Info.Texture->LODSet==LODSET_Skin && KeepSourceCallback && KeepSourceCallback( Info.Texture, KeepSourceContext );
+	Entry->Cheap = 1;
 	for( INT i=0; i<MipCount; ++i )
 		if( LoadedHere[i] && !Info.bRealtime )
 		{
@@ -700,6 +692,7 @@ UBOOL FGXTextureCache::UploadTexture( FEntry* Entry, FTextureInfo& Info, EGXText
 			}
 			((FMipmap*)Info.Mips[i])->DataArray.Unload();
 			Info.Mips[i]->DataPtr = NULL;
+			Entry->Cheap = 0;
 		}
 	if( !ConvertedAll )
 	{
@@ -753,6 +746,7 @@ FGXTextureCache::FEntry* FGXTextureCache::GetTLUT( FTextureInfo& Info, UBOOL Mas
 	}
 	if( !Entry )
 		return NULL;
+	Entry->Cheap = 1;
 	if( Changed )
 	{
 		FlushPending();

@@ -32,24 +32,26 @@ static int GBackFramebuffer = 1;
 static int GPresentedFrames = 0;
 static int GXfbFrames[2] = { 0, 0 };
 static char GStatusLine[256];
+static volatile u32 GRetraceCount = 0;
+static u32 GFlipRetrace = 0;
+static int GFlipPending = 0;
 #ifdef WII_PROFILE
-static volatile u32 GProfileRetrace = 0;
 static u32 GProfileLastRetrace = 0;
 static int GProfileHaveRetrace = 0;
+#endif
 
 // libogc has no retrace counter getter, so the VI interrupt hands it over.
-static void WiiProfileRetrace( u32 RetraceCount )
+static void WiiVideoRetrace( u32 RetraceCount )
 {
-	GProfileRetrace = RetraceCount;
+	GRetraceCount = RetraceCount;
 }
-#endif
 
 static int ClampSafeArea( int Percent )
 {
 	if( Percent < 0 )
 		return 0;
-	if( Percent > 10 )
-		return 10;
+	if( Percent > 15 )
+		return 15;
 	return Percent;
 }
 
@@ -145,9 +147,9 @@ int WiiVideoStart(void)
 	GX_SetZMode( GX_TRUE, GX_ALWAYS, GX_TRUE );
 	GX_CopyDisp( GFramebuffers[GBackFramebuffer], GX_TRUE );
 	GX_DrawDone();
-#ifdef WII_PROFILE
-	VIDEO_SetPostRetraceCallback( WiiProfileRetrace );
-#endif
+	VIDEO_SetPostRetraceCallback( WiiVideoRetrace );
+	GFlipRetrace = GRetraceCount;
+	GFlipPending = 0;
 	GGXStarted = 1;
 	return 1;
 }
@@ -191,7 +193,7 @@ void WiiVideoPresent( int VSync )
 	if( !GGXStarted )
 		return;
 #ifdef WII_PROFILE
-	u32 Retrace = GProfileRetrace;
+	u32 Retrace = GRetraceCount;
 	if( GProfileHaveRetrace )
 	{
 		u32 RetraceDelta = Retrace - GProfileLastRetrace;
@@ -202,6 +204,18 @@ void WiiVideoPresent( int VSync )
 	GProfileHaveRetrace = 1;
 	++G_WiiProfile.Presents;
 #endif
+	// The pending XFB must latch before GX reuses its back buffer.
+	if( VSync && GFlipPending )
+	{
+#ifdef WII_PROFILE
+		WII_PROFILE_TIMER_START(ProfileVSyncWaitStart);
+#endif
+		while( GRetraceCount==GFlipRetrace )
+			VIDEO_WaitVSync();
+#ifdef WII_PROFILE
+		WII_PROFILE_VSYNC_WAIT_END(ProfileVSyncWaitStart);
+#endif
+	}
 	GX_SetColorUpdate( GX_TRUE );
 	GX_SetZMode( GX_TRUE, GX_ALWAYS, GX_TRUE );
 	GX_CopyDisp( GFramebuffers[GBackFramebuffer], GX_TRUE );
@@ -214,16 +228,8 @@ void WiiVideoPresent( int VSync )
 #endif
 	VIDEO_SetNextFramebuffer( GFramebuffers[GBackFramebuffer] );
 	VIDEO_Flush();
-	if( VSync )
-	{
-#ifdef WII_PROFILE
-		WII_PROFILE_TIMER_START(ProfileVSyncWaitStart);
-#endif
-		VIDEO_WaitVSync();
-#ifdef WII_PROFILE
-		WII_PROFILE_VSYNC_WAIT_END(ProfileVSyncWaitStart);
-#endif
-	}
+	GFlipRetrace = GRetraceCount;
+	GFlipPending = 1;
 	++GPresentedFrames;
 	++GXfbFrames[GBackFramebuffer];
 	GBackFramebuffer ^= 1;

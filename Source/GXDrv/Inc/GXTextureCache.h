@@ -35,9 +35,39 @@ public:
 	void Flush();
 	void SetFlushCallback( FGXTextureCacheFlushCallback Callback, void* Context );
 	void SetKeepSourceCallback( FGXTextureCacheKeepSourceCallback Callback, void* Context );
-	void BeginDraw();
-	void BeginBatch();
-	void EndBatch();
+	inline void BeginDraw()
+	{
+		DrawTextures[0] = NULL; DrawTLUTs[0] = NULL;
+		DrawTextures[1] = NULL; DrawTLUTs[1] = NULL;
+		DrawTextures[2] = NULL; DrawTLUTs[2] = NULL;
+		DrawTextures[3] = NULL; DrawTLUTs[3] = NULL;
+		DrawTextures[4] = NULL; DrawTLUTs[4] = NULL;
+		DrawTextures[5] = NULL; DrawTLUTs[5] = NULL;
+		DrawTextures[6] = NULL; DrawTLUTs[6] = NULL;
+		DrawTextures[7] = NULL; DrawTLUTs[7] = NULL;
+	}
+	inline void BeginBatch()
+	{
+		BatchTextures[0] = DrawTextures[0]; BatchTLUTs[0] = DrawTLUTs[0];
+		BatchTextures[1] = DrawTextures[1]; BatchTLUTs[1] = DrawTLUTs[1];
+		BatchTextures[2] = DrawTextures[2]; BatchTLUTs[2] = DrawTLUTs[2];
+		BatchTextures[3] = DrawTextures[3]; BatchTLUTs[3] = DrawTLUTs[3];
+		BatchTextures[4] = DrawTextures[4]; BatchTLUTs[4] = DrawTLUTs[4];
+		BatchTextures[5] = DrawTextures[5]; BatchTLUTs[5] = DrawTLUTs[5];
+		BatchTextures[6] = DrawTextures[6]; BatchTLUTs[6] = DrawTLUTs[6];
+		BatchTextures[7] = DrawTextures[7]; BatchTLUTs[7] = DrawTLUTs[7];
+	}
+	inline void EndBatch()
+	{
+		BatchTextures[0] = NULL; BatchTLUTs[0] = NULL;
+		BatchTextures[1] = NULL; BatchTLUTs[1] = NULL;
+		BatchTextures[2] = NULL; BatchTLUTs[2] = NULL;
+		BatchTextures[3] = NULL; BatchTLUTs[3] = NULL;
+		BatchTextures[4] = NULL; BatchTLUTs[4] = NULL;
+		BatchTextures[5] = NULL; BatchTLUTs[5] = NULL;
+		BatchTextures[6] = NULL; BatchTLUTs[6] = NULL;
+		BatchTextures[7] = NULL; BatchTLUTs[7] = NULL;
+	}
 	void EndFrame();
 	UBOOL Bind( INT TexMap, FTextureInfo& Info, DWORD PolyFlags );
 	UBOOL IsFogMapClear( INT TexMap ) const;
@@ -59,6 +89,7 @@ private:
 	static const INT BucketCount = 8192;
 	static const INT TexMapCount = 8;
 	static const INT TlutSlotCount = 16;
+	typedef char FTexMapCountMustRemainEight[(TexMapCount==8) ? 1 : -1];
 
 	void* Region;
 	size_t RegionSize;

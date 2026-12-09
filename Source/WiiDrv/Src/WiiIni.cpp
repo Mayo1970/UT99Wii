@@ -22,10 +22,14 @@ struct FWiiForcedIniKey
 
 // Version 2: SafeArea 0 cut the HUD on real TVs, and no menu could change it.
 // Version 3: the MOTD resolved a dead host on every query and stalled the browser.
+// Version 4: SafeArea 5 still cut the menu bar and edges on a CRT.
+// Version 5: SafeArea 10 left a wide black border on a CRT.
 static const FWiiForcedIniKey GForcedIniKeys[] = {
 	{ 2, "WiiDrv.WiiClient", "SafeArea" },
 	{ 3, "UBrowser.UBrowserUpdateServerLink", "UpdateServerAddress" },
-	{ 3, "UTBrowser.UTBrowserUpdateServerLink", "UpdateServerAddress" } };
+	{ 3, "UTBrowser.UTBrowserUpdateServerLink", "UpdateServerAddress" },
+	{ 4, "WiiDrv.WiiClient", "SafeArea" },
+	{ 5, "WiiDrv.WiiClient", "SafeArea" } };
 static const size_t GForcedIniKeyCount = ARRAY_COUNT(GForcedIniKeys);
 
 static UBOOL FileExists( const char* Filename )

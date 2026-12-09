@@ -39,7 +39,6 @@ enum EWiiInputTestStage
 	INPUT_CLASSIC_NEXT,
 	INPUT_CLASSIC_PREV,
 	INPUT_CLASSIC_SCORES,
-	INPUT_CLASSIC_TALK,
 	INPUT_CLASSIC_EXTRA1,
 	INPUT_CLASSIC_EXTRA2,
 	INPUT_CLASSIC_EXTRA3,
@@ -55,7 +54,6 @@ enum EWiiInputTestStage
 	INPUT_PAD_NEXT,
 	INPUT_PAD_PREV,
 	INPUT_PAD_SCORES,
-	INPUT_PAD_TALK,
 	INPUT_PAD_EXTRA1,
 	INPUT_PAD_EXTRA2,
 	INPUT_PAD_EXTRA3,
@@ -554,11 +552,10 @@ static void WiiInputTestConfigureStage( UEngine* Engine, EWiiInputTestStage Stag
 		case INPUT_CLASSIC_ALT: WiiInputTestSetWpad(0,WII_EXP_CLASSIC,WPAD_CLASSIC_BUTTON_ZL); break;
 		case INPUT_CLASSIC_JUMP: WiiInputTestSetWpad(0,WII_EXP_CLASSIC,WPAD_CLASSIC_BUTTON_B); break;
 		case INPUT_CLASSIC_CROUCH: WiiInputTestSetWpad(0,WII_EXP_CLASSIC,WPAD_CLASSIC_BUTTON_A); break;
-		case INPUT_CLASSIC_NEXT: WiiInputTestSetWpad(0,WII_EXP_CLASSIC,WPAD_CLASSIC_BUTTON_FULL_R); break;
-		case INPUT_CLASSIC_PREV: WiiInputTestSetWpad(0,WII_EXP_CLASSIC,WPAD_CLASSIC_BUTTON_FULL_L); break;
+		case INPUT_CLASSIC_NEXT: WiiInputTestSetWpad(0,WII_EXP_CLASSIC,WPAD_CLASSIC_BUTTON_X); break;
+		case INPUT_CLASSIC_PREV: WiiInputTestSetWpad(0,WII_EXP_CLASSIC,WPAD_CLASSIC_BUTTON_Y); break;
 		case INPUT_CLASSIC_SCORES: WiiInputTestSetWpad(0,WII_EXP_CLASSIC,WPAD_CLASSIC_BUTTON_MINUS); break;
-		case INPUT_CLASSIC_TALK: WiiInputTestSetWpad(0,WII_EXP_CLASSIC,WPAD_CLASSIC_BUTTON_X); break;
-		case INPUT_CLASSIC_EXTRA1: WiiInputTestSetWpad(0,WII_EXP_CLASSIC,WPAD_CLASSIC_BUTTON_Y); break;
+		case INPUT_CLASSIC_EXTRA1: WiiInputTestSetWpad(0,WII_EXP_CLASSIC,WPAD_CLASSIC_BUTTON_FULL_L); break;
 		case INPUT_CLASSIC_EXTRA2: WiiInputTestSetWpad(0,WII_EXP_CLASSIC,WPAD_CLASSIC_BUTTON_UP); break;
 		case INPUT_CLASSIC_EXTRA3: WiiInputTestSetWpad(0,WII_EXP_CLASSIC,WPAD_CLASSIC_BUTTON_DOWN); break;
 		case INPUT_CLASSIC_EXTRA4: WiiInputTestSetWpad(0,WII_EXP_CLASSIC,WPAD_CLASSIC_BUTTON_LEFT); break;
@@ -570,12 +567,11 @@ static void WiiInputTestConfigureStage( UEngine* Engine, EWiiInputTestStage Stag
 		case INPUT_PAD_ALT: WiiInputTestSetPad(0,0); GInputTestRaw.PAD[0].TriggerL=150; break;
 		case INPUT_PAD_JUMP: WiiInputTestSetPad(0,PAD_BUTTON_A); break;
 		case INPUT_PAD_CROUCH: WiiInputTestSetPad(0,PAD_BUTTON_B); break;
-		case INPUT_PAD_NEXT: WiiInputTestSetPad(0,PAD_TRIGGER_Z); break;
-		case INPUT_PAD_PREV: WiiInputTestSetPad(0,PAD_BUTTON_LEFT); break;
-		case INPUT_PAD_SCORES: WiiInputTestSetPad(0,PAD_BUTTON_DOWN); break;
-		case INPUT_PAD_TALK: WiiInputTestSetPad(0,PAD_BUTTON_UP); break;
-		case INPUT_PAD_EXTRA1: WiiInputTestSetPad(0,PAD_BUTTON_X); break;
-		case INPUT_PAD_EXTRA2: WiiInputTestSetPad(0,PAD_BUTTON_Y); break;
+		case INPUT_PAD_NEXT: WiiInputTestSetPad(0,PAD_BUTTON_X); break;
+		case INPUT_PAD_PREV: WiiInputTestSetPad(0,PAD_BUTTON_Y); break;
+		case INPUT_PAD_SCORES: WiiInputTestSetPad(0,PAD_BUTTON_UP); break;
+		case INPUT_PAD_EXTRA1: WiiInputTestSetPad(0,PAD_TRIGGER_Z); break;
+		case INPUT_PAD_EXTRA2: WiiInputTestSetPad(0,PAD_BUTTON_LEFT); break;
 		case INPUT_PAD_EXTRA3: WiiInputTestSetPad(0,PAD_BUTTON_RIGHT); break;
 		case INPUT_NUNCHUK_HALF:
 			WiiInputTestSetWpad(0,WII_EXP_NUNCHUK,0);
@@ -764,7 +760,7 @@ static void WiiInputTestCheckStage( UEngine* Engine, EWiiInputTestStage Stage )
 		case INPUT_WPAD_NEXT: case INPUT_CLASSIC_NEXT: case INPUT_PAD_NEXT: Name = "Next weapon reaches Joy5"; Key = IK_Joy5; break;
 		case INPUT_WPAD_PREV: case INPUT_CLASSIC_PREV: case INPUT_PAD_PREV: Name = "Previous weapon reaches Joy6"; Key = IK_Joy6; break;
 		case INPUT_WPAD_SCORES: case INPUT_CLASSIC_SCORES: case INPUT_PAD_SCORES: Name = "Scores reaches Joy7"; Key = IK_Joy7; break;
-		case INPUT_WPAD_TALK: case INPUT_CLASSIC_TALK: case INPUT_PAD_TALK:
+		case INPUT_WPAD_TALK:
 			Name = "Talk opens the typing line";
 			Passed = WiiInputTestWasSent(IK_Joy8,IST_Press) && WiiInputTestIsState(Viewport ? Viewport->Console : NULL,TEXT("Typing"));
 			break;

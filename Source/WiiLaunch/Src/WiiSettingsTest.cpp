@@ -38,8 +38,8 @@ UBOOL WiiSettingsTestRun()
 	Stage[strcspn(Stage,"\r\n")] = 0;
 	if( !strcmp(Stage,"a") )
 	{
-		if( !ReadInt(TEXT("WiiDrv.WiiClient"),TEXT("SafeArea"),5,TEXT("UnrealTournament.ini"))
-		|| !ReadInt(TEXT("UT99Wii"),TEXT("IniVersion"),3,TEXT("UnrealTournament.ini"))
+		if( !ReadInt(TEXT("WiiDrv.WiiClient"),TEXT("SafeArea"),7,TEXT("UnrealTournament.ini"))
+		|| !ReadInt(TEXT("UT99Wii"),TEXT("IniVersion"),5,TEXT("UnrealTournament.ini"))
 		|| !ReadInt(TEXT("UT99Wii"),TEXT("IniVersion"),1,TEXT("User.ini")) )
 			return 0;
 		GConfig->SetInt(TEXT("WiiDrv.WiiClient"),TEXT("SafeArea"),17,TEXT("UnrealTournament.ini"));
@@ -65,7 +65,7 @@ UBOOL WiiSettingsTestRun()
 	if( !strcmp(Stage,"d") )
 	{
 		if( !ReadString(TEXT("Engine.Engine"),TEXT("DefaultServerGame"),TEXT("Botpack.DeathMatchPlus"),TEXT("UnrealTournament.ini"))
-		|| !ReadInt(TEXT("UT99Wii"),TEXT("IniVersion"),3,TEXT("UnrealTournament.ini"))
+		|| !ReadInt(TEXT("UT99Wii"),TEXT("IniVersion"),5,TEXT("UnrealTournament.ini"))
 		|| !ReadString(TEXT("UBrowser.UBrowserUpdateServerLink"),TEXT("UpdateServerAddress"),TEXT("0.0.0.0"),TEXT("UnrealTournament.ini"))
 		|| !ReadString(TEXT("UTBrowser.UTBrowserUpdateServerLink"),TEXT("UpdateServerAddress"),TEXT("0.0.0.0"),TEXT("UnrealTournament.ini"))
 		|| !ReadString(TEXT("Engine.Input"),TEXT("F12"),TEXT("Button bFire | Fire"),TEXT("User.ini")) )

@@ -38,6 +38,7 @@ public:
 	virtual void ReadPixels( FColor* Pixels );
 	virtual void PrecacheTexture( FTextureInfo& Info, DWORD PolyFlags );
 	void FlushBatch();
+	void InvalidateGouraudState();
 	void GetDrawCallCounts( INT& ComplexSurfaces, INT& GouraudPolygons, INT& Tiles ) const;
 	void GetTextureCacheStats( FGXTextureCacheStats& OutStats ) const;
 	void GetTextureCacheStatsLine( TCHAR* Result ) const;
@@ -50,6 +51,10 @@ private:
 		UTexture* Texture;
 	};
 	static void QueueDynamicTexture( UObject* Object );
+	void PrecacheSource( FTextureInfo& Info );
+	void ReleasePrecacheSources();
+	TArray<FWiiDynamicTextureEntry> PrecacheSources;
+	INT PrecacheSourceBytes;
 	static FWiiDynamicTextureEntry WiiDynamicTextures[64];
 	static INT WiiDynamicTextureHead;
 	static INT WiiDynamicTextureCount;

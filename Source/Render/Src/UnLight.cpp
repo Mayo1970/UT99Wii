@@ -1282,9 +1282,14 @@ static void global_Flicker( AActor* Owner, FLOAT& Brightness, FVector& Color )
 {
 	guardSlow(global_Flicker);
 
+#ifdef PLATFORM_WII
+	// Full blackouts at 30 Hz read as strobing on TVs; keep a smooth shimmer instead.
+	Brightness *= 0.5 + 0.5*GRandoms->Random((int)Owner);
+#else
 	FLOAT Random = GRandoms->RandomBase((int)Owner);
 	if( Random < 0.5 )	Brightness = 0.0;
 	else				Brightness *= Random;
+#endif
 	unguardSlow;
 }
 

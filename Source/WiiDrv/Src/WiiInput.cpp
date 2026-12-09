@@ -31,7 +31,7 @@ void UWiiInput::StaticConstructor()
 	IRPitchRange = 30.f;
 	ScaleXYZ = 1000.f;
 	ScaleRUV = 2000.f;
-	MenuStickSpeed = 900.f;
+	MenuStickSpeed = 765.f;
 	MenuCursorScale = 1.5f;
 	unguard;
 }
@@ -227,12 +227,12 @@ static void WiiAddClassicButtons( DWORD Held, DWORD& Game, DWORD& Menu )
 	if( Held & WPAD_CLASSIC_BUTTON_ZL ) Game |= WII_GAME_ALTFIRE;
 	if( Held & WPAD_CLASSIC_BUTTON_B ) Game |= WII_GAME_JUMP;
 	if( Held & WPAD_CLASSIC_BUTTON_A ) Game |= WII_GAME_CROUCH;
-	if( Held & WPAD_CLASSIC_BUTTON_FULL_R ) Game |= WII_GAME_NEXTWEAPON;
-	if( Held & WPAD_CLASSIC_BUTTON_FULL_L ) Game |= WII_GAME_PREVWEAPON;
+	if( Held & WPAD_CLASSIC_BUTTON_FULL_R ) Game |= WII_GAME_EXTRA6;
+	if( Held & WPAD_CLASSIC_BUTTON_FULL_L ) Game |= WII_GAME_EXTRA1;
 	if( Held & WPAD_CLASSIC_BUTTON_MINUS ) Game |= WII_GAME_SCORES;
-	if( Held & WPAD_CLASSIC_BUTTON_X ) Game |= WII_GAME_TALK;
+	if( Held & WPAD_CLASSIC_BUTTON_X ) Game |= WII_GAME_NEXTWEAPON;
 	if( Held & WPAD_CLASSIC_BUTTON_PLUS ) Game |= WII_GAME_MENU;
-	if( Held & WPAD_CLASSIC_BUTTON_Y ) Game |= WII_GAME_EXTRA1;
+	if( Held & WPAD_CLASSIC_BUTTON_Y ) Game |= WII_GAME_PREVWEAPON;
 	if( Held & WPAD_CLASSIC_BUTTON_UP ) Game |= WII_GAME_EXTRA2;
 	if( Held & WPAD_CLASSIC_BUTTON_DOWN ) Game |= WII_GAME_EXTRA3;
 	if( Held & WPAD_CLASSIC_BUTTON_LEFT ) Game |= WII_GAME_EXTRA4;
@@ -254,13 +254,13 @@ static void WiiAddPADButtons( const FWiiRawPAD& Pad, DWORD& Game, DWORD& Menu )
 	if( (Pad.Held & PAD_TRIGGER_L) || Pad.TriggerL>100 ) Game |= WII_GAME_ALTFIRE;
 	if( Pad.Held & PAD_BUTTON_A ) Game |= WII_GAME_JUMP;
 	if( Pad.Held & PAD_BUTTON_B ) Game |= WII_GAME_CROUCH;
-	if( Pad.Held & PAD_TRIGGER_Z ) Game |= WII_GAME_NEXTWEAPON;
-	if( Pad.Held & PAD_BUTTON_LEFT ) Game |= WII_GAME_PREVWEAPON;
-	if( Pad.Held & PAD_BUTTON_DOWN ) Game |= WII_GAME_SCORES;
-	if( Pad.Held & PAD_BUTTON_UP ) Game |= WII_GAME_TALK;
+	if( Pad.Held & PAD_TRIGGER_Z ) Game |= WII_GAME_EXTRA1;
+	if( Pad.Held & PAD_BUTTON_LEFT ) Game |= WII_GAME_EXTRA2;
+	if( Pad.Held & PAD_BUTTON_DOWN ) Game |= WII_GAME_EXTRA4;
+	if( Pad.Held & PAD_BUTTON_UP ) Game |= WII_GAME_SCORES;
 	if( Pad.Held & PAD_BUTTON_START ) Game |= WII_GAME_MENU;
-	if( Pad.Held & PAD_BUTTON_X ) Game |= WII_GAME_EXTRA1;
-	if( Pad.Held & PAD_BUTTON_Y ) Game |= WII_GAME_EXTRA2;
+	if( Pad.Held & PAD_BUTTON_X ) Game |= WII_GAME_NEXTWEAPON;
+	if( Pad.Held & PAD_BUTTON_Y ) Game |= WII_GAME_PREVWEAPON;
 	if( Pad.Held & PAD_BUTTON_RIGHT ) Game |= WII_GAME_EXTRA3;
 
 	if( (Pad.Held & PAD_BUTTON_A) || (Pad.Held & PAD_TRIGGER_R) || Pad.TriggerR>100 ) Menu |= WII_MENU_CLICK;
@@ -418,6 +418,8 @@ static DWORD GSuppressedWiimote[4];
 static _WORD GSuppressedPAD[4];
 static FWiiRawPads GLastRaw;
 static FLOAT GMenuRepeat[4];
+static UBOOL GBotStepHeld[2];
+static FLOAT GBotStepRepeat[2];
 static UBOOL GIRAcquired = 0;
 static UBOOL GLastIRValid = 0;
 static FLOAT GLastIRX = 0.f;
@@ -427,6 +429,24 @@ static INT GIRAppliedYaw = 0;
 static INT GIRAppliedPitch = 0;
 static DOUBLE GLastInputTime = 0.0;
 static FLOAT GAxisState[4];
+static INT GMoveAxisDir[2];
+
+// UT dodges on two quick sign edges of aStrafe/aBaseY. A direction stays held until the stick is back in the
+// deadzone or clearly pushed the other way, so thumb wobble while running cannot fake a second press.
+static FLOAT WiiLatchMoveAxis( FLOAT Value, FLOAT Length, INT& Dir )
+{
+	if( !(Length>0.f) )
+	{
+		Dir = 0;
+		return 0.f;
+	}
+	if( fabsf(Value) > Length*0.25f )
+		Dir = Value>0.f ? 1 : -1;
+	if( !Dir )
+		return 0.f;
+	// A tiny value keeps the sign held without moving the player.
+	return (Value>0.f)==(Dir>0) && Value!=0.f ? Value : Dir*0.001f;
+}
 
 static void WiiInputEvent( UEngine* Engine, UViewport* Viewport, INT Key, EInputAction Action, FLOAT Delta=0.f )
 {
@@ -726,6 +746,92 @@ static UBOOL WiiInputReadMenuCursor( UConsole* Console, FLOAT& MouseX, FLOAT& Mo
 	return 1;
 }
 
+static UProperty* WiiInputFindProperty( UObject* Object, UClass* Type, const TCHAR* Name )
+{
+	if( !Object )
+		return NULL;
+	for( TFieldIterator<UProperty> It(Object->GetClass()); It; ++It )
+		if( It->IsA(Type) && appStricmp(It->GetName(),Name)==0 )
+			return *It;
+	return NULL;
+}
+
+static UObject* WiiInputReadObjectField( UObject* Object, const TCHAR* Name )
+{
+	UProperty* Prop = WiiInputFindProperty( Object, UObjectProperty::StaticClass(), Name );
+	return Prop ? *(UObject**)((BYTE*)Object+Prop->Offset) : NULL;
+}
+
+static UBOOL WiiInputReadBoolField( UObject* Object, const TCHAR* Name )
+{
+	UBoolProperty* Prop = (UBoolProperty*)WiiInputFindProperty( Object, UBoolProperty::StaticClass(), Name );
+	return Prop && (*(BITFIELD*)((BYTE*)Object+Prop->Offset) & Prop->BitMask)!=0;
+}
+
+static UBOOL WiiInputCallStringFunction( UObject* Object, const TCHAR* Name, const TCHAR* Value )
+{
+	UFunction* Function = Object ? Object->FindFunction( FName(Name,FNAME_Find) ) : NULL;
+	if( !Function || !Function->ParmsSize )
+		return 0;
+	UProperty* First = NULL;
+	for( TFieldIterator<UProperty> It(Function); It && (It->PropertyFlags&CPF_Parm); ++It )
+		if( !First )
+			First = *It;
+	if( !First || !First->IsA(UStrProperty::StaticClass()) )
+		return 0;
+	// Optional parameters after the first stay zero, as an omitted optional argument.
+	BYTE* Parms = (BYTE*)appAlloca( Function->ParmsSize );
+	appMemzero( Parms, Function->ParmsSize );
+	*(FString*)(Parms+First->Offset) = Value;
+	Object->ProcessEvent( Function, Parms );
+	for( TFieldIterator<UProperty> It(Function); It && (It->PropertyFlags&CPF_Parm); ++It )
+		It->DestroyValue( Parms+It->Offset );
+	return 1;
+}
+
+// D-pad left/right on the hovered UWindow bot count field steps its value, as a pad cannot type digits.
+static UBOOL WiiInputStepBotCount( UViewport* Viewport, INT Direction )
+{
+	UObject* Root = WiiInputReadObjectField( Viewport ? Viewport->Console : NULL, TEXT("Root") );
+	UObject* Window = WiiInputReadObjectField( Root, TEXT("MouseWindow") );
+	UObject* Control = NULL;
+	for( INT Depth=0; Window && Depth<2 && !Control; ++Depth, Window=WiiInputReadObjectField(Window,TEXT("ParentWindow")) )
+		if( WiiInputReadObjectField(Window,TEXT("EditBox")) )
+			Control = Window;
+	if( !Control )
+		return 0;
+	UObject* Owner = WiiInputReadObjectField( Control, TEXT("NotifyWindow") );
+	if( !Owner || WiiInputReadObjectField(Owner,TEXT("NumBotsEdit"))!=Control )
+		Owner = WiiInputReadObjectField( Control, TEXT("ParentWindow") );
+	if( !Owner || WiiInputReadObjectField(Owner,TEXT("NumBotsEdit"))!=Control )
+		return 0;
+
+	UObject* EditBox = WiiInputReadObjectField( Control, TEXT("EditBox") );
+	UProperty* ValueProp = WiiInputFindProperty( EditBox, UStrProperty::StaticClass(), TEXT("Value") );
+	if( !ValueProp || !WiiInputReadBoolField(EditBox,TEXT("bNumericOnly")) )
+		return 0;
+	INT MaxValue = 99;
+	UProperty* MaxLengthProp = WiiInputFindProperty( EditBox, UIntProperty::StaticClass(), TEXT("MaxLength") );
+	if( MaxLengthProp )
+	{
+		INT MaxLength = *(INT*)((BYTE*)EditBox+MaxLengthProp->Offset);
+		if( MaxLength>0 && MaxLength<9 )
+			for( MaxValue=9; --MaxLength>0; )
+				MaxValue = MaxValue*10+9;
+	}
+	INT Value = appAtoi( **(FString*)((BYTE*)EditBox+ValueProp->Offset) );
+	INT NewValue = Clamp( Value+Direction, 0, MaxValue );
+	if( NewValue==Value )
+		return 1;
+	if( !WiiInputCallStringFunction( Control, TEXT("SetValue"), *FString::Printf(TEXT("%i"),NewValue) ) )
+		return 0;
+	// The owner's Notify may skip DE_Change before it is initialized; NumBotsChanged applies the count either way.
+	UFunction* Changed = Owner->FindFunction( FName(TEXT("NumBotsChanged"),FNAME_Find) );
+	if( Changed && !Changed->ParmsSize )
+		Owner->ProcessEvent( Changed, NULL );
+	return 1;
+}
+
 // Maps the Wiimote point (640x480 sensor space) onto the viewport, inside the safe area.
 static void WiiInputPointerToViewport( UViewport* Viewport, FLOAT IRX, FLOAT IRY, FLOAT& X, FLOAT& Y )
 {
@@ -893,6 +999,33 @@ static void WiiInputBuildDesiredKeys( EWiiInputMode Mode, const FWiiPadFrame& Fr
 
 static void WiiInputApplyDesiredKeys( UEngine* Engine, UWiiViewport* Viewport, BYTE* Desired, FLOAT DeltaTime, EWiiInputMode Mode )
 {
+	static const INT StepKeys[2] = { IK_Left, IK_Right };
+	for( INT i=0; i<2; ++i )
+	{
+		INT Key = StepKeys[i];
+		if( Mode!=WII_MODE_MENU || !Desired[Key] )
+		{
+			GBotStepHeld[i] = 0;
+			continue;
+		}
+		if( GBotStepHeld[i] )
+		{
+			Desired[Key] = 0;
+			GBotStepRepeat[i] -= DeltaTime;
+			if( GBotStepRepeat[i]<=0.f )
+			{
+				WiiInputStepBotCount( Viewport, i ? 1 : -1 );
+				GBotStepRepeat[i] += 0.1f;
+			}
+		}
+		else if( !GHeldKeys[Key] && WiiInputStepBotCount( Viewport, i ? 1 : -1 ) )
+		{
+			Desired[Key] = 0;
+			GBotStepHeld[i] = 1;
+			GBotStepRepeat[i] = 0.35f;
+		}
+	}
+
 	BYTE WasHeld[IK_MAX];
 	appMemcpy( WasHeld, GHeldKeys, sizeof(WasHeld) );
 	for( INT Key=1; Key<IK_MAX; ++Key )
@@ -972,6 +1105,7 @@ void WiiInputUpdate( UEngine* Engine, UWiiViewport* Viewport, UBOOL Reset )
 	if( Reset )
 	{
 		GAxisState[0] = GAxisState[1] = GAxisState[2] = GAxisState[3] = 0.f;
+		GMoveAxisDir[0] = GMoveAxisDir[1] = 0;
 		return;
 	}
 	if( GInputUpdating || !Viewport )
@@ -1051,8 +1185,9 @@ void WiiInputUpdate( UEngine* Engine, UWiiViewport* Viewport, UBOOL Reset )
 	{
 		FLOAT ScaleXYZ = WiiInputGetSetting( &UWiiInput::ScaleXYZ, 1000.f );
 		FLOAT ScaleRUV = WiiInputGetSetting( &UWiiInput::ScaleRUV, 2000.f );
-		GAxisState[0] = Frame.MoveX * ScaleXYZ * DeltaTime;
-		GAxisState[1] = Frame.MoveY * ScaleXYZ * DeltaTime;
+		FLOAT MoveLength = sqrtf( Frame.MoveX*Frame.MoveX + Frame.MoveY*Frame.MoveY );
+		GAxisState[0] = WiiLatchMoveAxis( Frame.MoveX, MoveLength, GMoveAxisDir[0] ) * ScaleXYZ * DeltaTime;
+		GAxisState[1] = WiiLatchMoveAxis( Frame.MoveY, MoveLength, GMoveAxisDir[1] ) * ScaleXYZ * DeltaTime;
 		GAxisState[2] = Frame.LookX * ScaleRUV * DeltaTime;
 		GAxisState[3] = Frame.LookY * ScaleRUV * DeltaTime;
 		if( GAxisState[0]!=0.f ) WiiInputEvent( Engine, Viewport, IK_JoyX, IST_Axis, GAxisState[0] );
@@ -1108,7 +1243,7 @@ void WiiInputUpdate( UEngine* Engine, UWiiViewport* Viewport, UBOOL Reset )
 		FLOAT StickY = WiiClamp( Frame.MoveY+Frame.LookY, -1.f, 1.f );
 		FLOAT Tilt = WiiClamp( sqrtf(StickX*StickX+StickY*StickY), 0.f, 1.f );
 		// Top speed is given at 640 wide and scales with the viewport and the GUI scale.
-		FLOAT TopSpeed = WiiInputGetSetting( &UWiiInput::MenuStickSpeed, 900.f ) * ((FLOAT)Viewport->SizeX/640.f) / GUIScale;
+		FLOAT TopSpeed = WiiInputGetSetting( &UWiiInput::MenuStickSpeed, 765.f ) * ((FLOAT)Viewport->SizeX/640.f) / GUIScale;
 		FLOAT VelocityX = StickX*Tilt*TopSpeed;
 		FLOAT VelocityY = StickY*Tilt*TopSpeed;
 		FLOAT StepX = VelocityX*DeltaTime/MouseScale;

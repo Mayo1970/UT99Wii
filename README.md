@@ -14,18 +14,6 @@ Work in progress. The game boots and plays on a real Wii, from the menus to a bo
 
 Measured on a real Wii (SD card): startup takes about 28 seconds, and a map loads in 9 to 14 seconds. Most gameplay runs at 60 FPS. Some heavy views still drop frames.
 
-### Features
-
-- Native libogc platform layer (`WiiDrv`): video, files on SD/USB, timer, exit to the Homebrew Channel.
-- Native GX/TEV render device (`GXDrv`).
-- Big-endian loading of the PC packages (maps, textures, sounds, music, meshes).
-- NTSC 480i/480p, PAL 576i and EuRGB60. 16:9 and 4:3. TV safe area (overscan) setting.
-- Wii Remote + Nunchuk with IR aim, Classic Controller and GameCube controller.
-- USB keyboard and mouse.
-- Sound effects and tracker music (`.umx`).
-- Settings and saves on SD/USB.
-- LAN play between Wii consoles.
-
 ## Install and build
 
 See [INSTALLATION.md](INSTALLATION.md).

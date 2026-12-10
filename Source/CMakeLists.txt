@@ -393,6 +393,9 @@ endif()
 
 if(PLATFORM_WII)
   add_subdirectory(libxmp-lite)
+  # The Start Game menu loads UWeb.WebApplication, which needs the UWeb native classes.
+  add_subdirectory(UWeb)
+  list(APPEND INSTALL_TARGETS UWeb)
   add_subdirectory(WiiDrv)
   list(APPEND INSTALL_TARGETS WiiDrv)
   add_subdirectory(GXDrv)

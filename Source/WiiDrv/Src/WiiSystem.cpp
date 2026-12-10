@@ -17,6 +17,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #include <unistd.h>
 
 IMPLEMENT_PACKAGE(WiiDrv);
@@ -180,6 +181,62 @@ static UBOOL SelectRoot( const char* Candidate )
 	return 1;
 }
 
+// Breadth-first, so the shallowest copy wins; the caps keep a full drive from slowing the boot.
+static UBOOL SearchRoot( const char* Drive )
+{
+	enum { MaxDirs = 256, MaxPath = 256, MaxDepth = 3 };
+	char (*Queue)[MaxPath] = (char(*)[MaxPath])malloc( MaxDirs * MaxPath );
+	BYTE* Depth = (BYTE*)malloc( MaxDirs );
+	UBOOL Found = 0;
+	INT Head = 0, Tail = 0;
+	if( Queue && Depth && strlen(Drive) < MaxPath )
+	{
+		strcpy( Queue[Tail], Drive );
+		Depth[Tail++] = 0;
+	}
+	while( Head<Tail && !Found )
+	{
+		const char* Dir = Queue[Head];
+		BYTE Level = Depth[Head++];
+		if( SelectRoot(Dir) )
+		{
+			Found = 1;
+			break;
+		}
+		if( Level >= MaxDepth )
+			continue;
+		DIR* Handle = opendir( Dir );
+		if( !Handle )
+			continue;
+		struct dirent* Entry;
+		while( Tail<MaxDirs && (Entry = readdir(Handle)) != NULL )
+		{
+			if( Entry->d_name[0] == '.' )
+				continue;
+			char Path[MaxPath];
+			int Written = snprintf( Path, sizeof(Path) - 1, "%s%s", Dir, Entry->d_name );
+			if( Written < 0 || Written >= MaxPath - 1 )
+				continue;
+			UBOOL IsDir = Entry->d_type == DT_DIR;
+			if( Entry->d_type == DT_UNKNOWN )
+			{
+				struct stat Info;
+				IsDir = stat( Path, &Info ) == 0 && S_ISDIR(Info.st_mode);
+			}
+			if( !IsDir )
+				continue;
+			Path[Written] = '/';
+			Path[Written + 1] = 0;
+			strcpy( Queue[Tail], Path );
+			Depth[Tail++] = (BYTE)(Level + 1);
+		}
+		closedir( Handle );
+	}
+	free( Queue );
+	free( Depth );
+	return Found;
+}
+
 extern void WiiSocketStartNet();
 extern void WiiSocketShutdownNet();
 
@@ -240,14 +297,9 @@ static UBOOL WiiDrvInitStorage( INT Argc, char** Argv )
 		return 1;
 	if( HasDolRoot && DolOnUSB && GUSBMounted && SelectRoot(DolRoot) )
 		return 1;
-	if( GSDMounted && SelectRoot("sd:/apps/ut99wii/") )
+	if( GSDMounted && SearchRoot("sd:/") )
 		return 1;
-	if( !GUSBMounted && !MountUSB() )
-	{
-		printf( "UT99Wii: no data root found; expected System/Core.u\n" );
-		return 0;
-	}
-	if( SelectRoot("usb:/apps/ut99wii/") )
+	if( (GUSBMounted || MountUSB()) && SearchRoot("usb:/") )
 		return 1;
 	printf( "UT99Wii: no data root found; expected System/Core.u\n" );
 	return 0;

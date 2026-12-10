@@ -1130,7 +1130,7 @@ int main( int Argc, char** Argv )
 	UBOOL HasDataRoot = WiiDrvInit( Argc, Argv );
 	if( !HasDataRoot )
 	{
-		printf( "Data root missing. Copy System/Core.u to sd:/apps/ut99wii/ or usb:/apps/ut99wii/.\nPress HOME to exit\n" );
+		printf( "Data root missing. Copy the UT data (System/Core.u) next to boot.dol, or to a folder up to 3 levels deep on SD or USB.\nPress HOME to exit\n" );
 #if defined(UT99WII_SMOKE_TEST) || defined(UT99WII_RENDER_SMOKE) || defined(UT99WII_FULL_SMOKE) || defined(UT99WII_INPUT_TEST) || defined(UT99WII_AUDIO_TEST) || defined(UT99WII_NET_TEST) || defined(UT99WII_SETTINGS_TEST) || defined(UT99WII_PROFILE_RUN)
 	#ifdef UT99WII_NET_TEST
 		printf( "UTW_NET FAIL missing_data_root\n" );

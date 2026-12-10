@@ -62,13 +62,10 @@ apps/ut99wii/
 
 ## Data search order
 
-The game looks for the data folder in this order:
+The game looks for the folder that holds `System/Core.u`:
 
-1. The folder that holds `boot.dol`. You can give the app folder any name, for example `apps/MyUT/`.
-2. `sd:/apps/ut99wii/`
-3. `usb:/apps/ut99wii/`
-
-Step 1 needs a loader that gives the DOL path, such as the Homebrew Channel. Steps 2 and 3 also work without it, for example when Dolphin boots the DOL directly.
+1. The folder that holds `boot.dol`. You can give the app folder any name, for example `apps/MyUT/`. This needs a loader that gives the DOL path, such as the Homebrew Channel.
+2. If the data is not there, the game searches the SD card, then the USB drive. It checks folders up to 3 levels deep, for example `sd:/games/UT99/`. The shallowest match wins. This also works when Dolphin boots the DOL directly.
 
 ## Settings and logs
 

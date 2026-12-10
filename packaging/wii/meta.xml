@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <app version="1">
-	<name>UT99Wii</name>
+	<name>UT99-Wii</name>
 	<coder>Mayo</coder>
-	<version>0.1</version>
+	<version>0.8</version>
 	<release_date>20261129000000</release_date>
-	<short_description>Unreal Tournament port for the Wii</short_description>
-	<long_description>Unreal Tournament (v400 engine) port for the Nintendo Wii. Requires retail game data.</long_description>
+	<short_description>Unreal Tournament'99 port</short_description>
+	<long_description>Unreal Tournament'99 for the Nintendo Wii</long_description>
 </app>

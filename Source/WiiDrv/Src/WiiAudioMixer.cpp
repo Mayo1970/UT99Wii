@@ -1,4 +1,5 @@
 #include "WiiAudio.h"
+#include "WiiAdpcm.h"
 
 #include <asndlib.h>
 #include <ogc/cache.h>
@@ -6,6 +7,7 @@
 #include <ogc/lwp_watchdog.h>
 #include <ogc/mutex.h>
 #include <ogc/semaphore.h>
+#include <stdio.h>
 #include <string.h>
 #include <xmp.h>
 
@@ -36,6 +38,8 @@ struct FWiiMixerVoice
 	INT RampFrames;
 	UBOOL Active;
 	UBOOL Stopping;
+	DWORD AdpcmBlock;
+	SWORD AdpcmCache[WII_ADPCM_BLOCK_FRAMES];
 };
 
 static SWORD WiiAudioBlocks[WiiAudioBlockCount][WiiAudioBlockFrames*2] __attribute__((aligned(32)));
@@ -129,9 +133,68 @@ static void WiiAudioMixRun( FWiiMixerVoice& Voice, INT* Out, INT Count, INT Ramp
 	Voice.GainRight = GainRight;
 }
 
+static inline INT WiiAudioAdpcmFrame( FWiiMixerVoice& Voice, DWORD Frame )
+{
+	DWORD Block = Frame / WII_ADPCM_BLOCK_FRAMES;
+	const BYTE* Data = (const BYTE*)Voice.Sample->Data + Block*WII_ADPCM_BLOCK_BYTES;
+	if( Block!=Voice.AdpcmBlock )
+	{
+		// A block's first frame is in its header: reading across a block edge does not decode the next block.
+		if( Frame % WII_ADPCM_BLOCK_FRAMES == 0 )
+			return *(const SWORD*)Data;
+		WiiAdpcmDecodeBlock( Data, Min<DWORD>(WII_ADPCM_BLOCK_FRAMES,Voice.Sample->Frames-Block*WII_ADPCM_BLOCK_FRAMES), Voice.AdpcmCache );
+		Voice.AdpcmBlock = Block;
+	}
+	return Voice.AdpcmCache[Frame % WII_ADPCM_BLOCK_FRAMES];
+}
+
+// Same as WiiAudioMixRun above for a mono ADPCM sample.
+static void WiiAudioMixRunAdpcm( FWiiMixerVoice& Voice, INT* Out, INT Count, INT RampLeft, INT RampRight )
+{
+	const FWiiAudioSample& Sample = *Voice.Sample;
+	DWORD End = Sample.Loop ? Sample.LoopEnd : Sample.Frames;
+	DWORD Frame = Voice.Frame;
+	DWORD Fraction = Voice.Fraction;
+	DWORD StepFrames = Voice.Step >> 16;
+	DWORD StepFraction = Voice.Step & 0xffff;
+	INT GainLeft = Voice.GainLeft;
+	INT GainRight = Voice.GainRight;
+	for( ; Count>0; --Count, Out+=2 )
+	{
+		if( Frame>=End )
+		{
+			if( !Sample.Loop )
+			{
+				Voice.Active = 0;
+				break;
+			}
+			Frame = Sample.LoopStart + (Frame-End) % (End-Sample.LoopStart);
+		}
+		DWORD Next = Frame+1;
+		if( Next>=End )
+			Next = Sample.Loop ? Sample.LoopStart : Frame;
+		INT Blend = Fraction >> 1;
+		INT Value0 = WiiAudioAdpcmFrame( Voice, Frame );
+		INT Value = Value0 + (((WiiAudioAdpcmFrame( Voice, Next ) - Value0) * Blend) >> 15);
+		Out[0] += (Value * (GainLeft>>15)) >> 15;
+		Out[1] += (Value * (GainRight>>15)) >> 15;
+		GainLeft += RampLeft;
+		GainRight += RampRight;
+		Fraction += StepFraction;
+		Frame += StepFrames + (Fraction>>16);
+		Fraction &= 0xffff;
+	}
+	Voice.Frame = Frame;
+	Voice.Fraction = Fraction;
+	Voice.GainLeft = GainLeft;
+	Voice.GainRight = GainRight;
+}
+
 static void WiiAudioMixRun( FWiiMixerVoice& Voice, INT* Out, INT Count, INT RampLeft, INT RampRight )
 {
-	if( Voice.Sample->BitsPerSample==8 )
+	if( Voice.Sample->BitsPerSample==4 )
+		WiiAudioMixRunAdpcm( Voice, Out, Count, RampLeft, RampRight );
+	else if( Voice.Sample->BitsPerSample==8 )
 	{
 		if( Voice.Sample->Channels==2 )
 			WiiAudioMixRun<SBYTE,8,2>( Voice, Out, Count, RampLeft, RampRight );
@@ -427,6 +490,7 @@ FWiiAudioHandle WiiAudioStart( const FWiiAudioSample* Sample, DWORD Step, INT Ga
 			continue;
 		Voice.Generation = Voice.Generation>=0xffffffffu/WII_AUDIO_VOICES-1 ? 1 : Voice.Generation+1;
 		Voice.Sample = Sample;
+		Voice.AdpcmBlock = 0xffffffffu;
 		Voice.Frame = Voice.Fraction = 0;
 		Voice.Step = Max<DWORD>( Step, 1 );
 		Voice.GainLeft = Voice.TargetLeft = Clamp(GainLeft,-32767,32767) * 32768;
@@ -499,6 +563,73 @@ void* WiiAudioMusicLoad( const void* Data, INT Size )
 		return NULL;
 	(void)xmp_set_player( Context, XMP_PLAYER_VOICES, XMP_MAX_CHANNELS );
 	if( xmp_load_module_from_memory(Context,Data,(long)Size)<0
+	|| xmp_start_player(Context,48000,0)<0 )
+	{
+		xmp_free_context( Context );
+		return NULL;
+	}
+	return (void*)Context;
+}
+
+struct FWiiMusicStream
+{
+	FArchive* Ar;
+	INT Start;
+	INT Size;
+	INT Pos;
+};
+
+static unsigned long WiiMusicStreamRead( void* Dest, unsigned long Len, unsigned long Count, void* Priv )
+{
+	FWiiMusicStream* S = (FWiiMusicStream*)Priv;
+	if( !Len || S->Pos>=S->Size )
+		return 0;
+	unsigned long Items = Count;
+	if( Items > (unsigned long)(S->Size-S->Pos)/Len )
+		Items = (unsigned long)(S->Size-S->Pos)/Len;
+	INT Bytes = (INT)(Items*Len);
+	if( Bytes<=0 )
+		return 0;
+	if( S->Ar->Tell()!=S->Start+S->Pos )
+		S->Ar->Seek( S->Start+S->Pos );
+	S->Ar->Serialize( Dest, Bytes );
+	S->Pos += Bytes;
+	return Items;
+}
+
+static int WiiMusicStreamSeek( void* Priv, long Offset, int Whence )
+{
+	FWiiMusicStream* S = (FWiiMusicStream*)Priv;
+	long Base = Whence==SEEK_CUR ? S->Pos : Whence==SEEK_END ? S->Size : 0;
+	long NewPos = Base + Offset;
+	if( NewPos<0 || NewPos>S->Size )
+		return -1;
+	S->Pos = (INT)NewPos;
+	return 0;
+}
+
+static long WiiMusicStreamTell( void* Priv )
+{
+	return ((FWiiMusicStream*)Priv)->Pos;
+}
+
+static int WiiMusicStreamClose( void* )
+{
+	return 0;
+}
+
+// Reads the song through the package file: a 2-3 MB song buffer often finds no free block after a few maps.
+void* WiiAudioMusicLoadStream( FArchive& Ar, INT Size )
+{
+	if( Size<=0 )
+		return NULL;
+	FWiiMusicStream Stream = { &Ar, Ar.Tell(), Size, 0 };
+	xmp_callbacks Callbacks = { WiiMusicStreamRead, WiiMusicStreamSeek, WiiMusicStreamTell, WiiMusicStreamClose };
+	xmp_context Context = xmp_create_context();
+	if( !Context )
+		return NULL;
+	(void)xmp_set_player( Context, XMP_PLAYER_VOICES, XMP_MAX_CHANNELS );
+	if( xmp_load_module_from_callbacks(Context,&Stream,Callbacks)<0
 	|| xmp_start_player(Context,48000,0)<0 )
 	{
 		xmp_free_context( Context );

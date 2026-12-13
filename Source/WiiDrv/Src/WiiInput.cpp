@@ -3,9 +3,13 @@
 #include "WiiUSBInput.h"
 #include "UnCon.h"
 #include "WiiVideo.h"
+#ifdef PLATFORM_WII
+#include "FMallocWii.h"
+#endif
 
 #include <ogc/pad.h>
 #include <wiiuse/wpad.h>
+#include <wiidrc/wiidrc.h>
 #include <math.h>
 #include <limits.h>
 #include <string.h>
@@ -195,6 +199,18 @@ void WiiInputReadHardware( FWiiRawPads& Raw )
 		Pad.TriggerL = PAD_TriggerL(Channel);
 		Pad.TriggerR = PAD_TriggerR(Channel);
 	}
+
+	// WiiDrvPump scans the GamePad once per frame.
+	if( WiiDRC_Inited() && WiiDRC_Connected() )
+	{
+		const WiiDRCData* Data = WiiDRC_Data();
+		Raw.DRC.Connected = 1;
+		Raw.DRC.Held = Data->button;
+		Raw.DRC.StickX = Data->xAxisL;
+		Raw.DRC.StickY = Data->yAxisL;
+		Raw.DRC.SubStickX = Data->xAxisR;
+		Raw.DRC.SubStickY = Data->yAxisR;
+	}
 	unguard;
 }
 
@@ -246,6 +262,34 @@ static void WiiAddClassicButtons( DWORD Held, DWORD& Game, DWORD& Menu )
 	if( Held & WPAD_CLASSIC_BUTTON_DOWN ) Menu |= WII_MENU_DOWN;
 	if( Held & WPAD_CLASSIC_BUTTON_LEFT ) Menu |= WII_MENU_LEFT;
 	if( Held & WPAD_CLASSIC_BUTTON_RIGHT ) Menu |= WII_MENU_RIGHT;
+}
+
+// Same layout as the Classic Controller.
+static void WiiAddDRCButtons( _WORD Held, DWORD& Game, DWORD& Menu )
+{
+	if( Held & WIIDRC_BUTTON_ZR ) Game |= WII_GAME_FIRE;
+	if( Held & WIIDRC_BUTTON_ZL ) Game |= WII_GAME_ALTFIRE;
+	if( Held & WIIDRC_BUTTON_B ) Game |= WII_GAME_JUMP;
+	if( Held & WIIDRC_BUTTON_A ) Game |= WII_GAME_CROUCH;
+	if( Held & WIIDRC_BUTTON_R ) Game |= WII_GAME_EXTRA6;
+	if( Held & WIIDRC_BUTTON_L ) Game |= WII_GAME_EXTRA1;
+	if( Held & WIIDRC_BUTTON_MINUS ) Game |= WII_GAME_SCORES;
+	if( Held & WIIDRC_BUTTON_X ) Game |= WII_GAME_NEXTWEAPON;
+	if( Held & WIIDRC_BUTTON_PLUS ) Game |= WII_GAME_MENU;
+	if( Held & WIIDRC_BUTTON_Y ) Game |= WII_GAME_PREVWEAPON;
+	if( Held & WIIDRC_BUTTON_UP ) Game |= WII_GAME_EXTRA2;
+	if( Held & WIIDRC_BUTTON_DOWN ) Game |= WII_GAME_EXTRA3;
+	if( Held & WIIDRC_BUTTON_LEFT ) Game |= WII_GAME_EXTRA4;
+	if( Held & WIIDRC_BUTTON_RIGHT ) Game |= WII_GAME_EXTRA5;
+
+	if( Held & (WIIDRC_BUTTON_A|WIIDRC_BUTTON_ZR) ) Menu |= WII_MENU_CLICK;
+	if( Held & (WIIDRC_BUTTON_B|WIIDRC_BUTTON_PLUS) ) Menu |= WII_MENU_BACK;
+	if( Held & WIIDRC_BUTTON_X ) Menu |= WII_MENU_ENTER;
+	if( Held & WIIDRC_BUTTON_Y ) Menu |= WII_MENU_RIGHTCLICK;
+	if( Held & WIIDRC_BUTTON_UP ) Menu |= WII_MENU_UP;
+	if( Held & WIIDRC_BUTTON_DOWN ) Menu |= WII_MENU_DOWN;
+	if( Held & WIIDRC_BUTTON_LEFT ) Menu |= WII_MENU_LEFT;
+	if( Held & WIIDRC_BUTTON_RIGHT ) Menu |= WII_MENU_RIGHT;
 }
 
 static void WiiAddPADButtons( const FWiiRawPAD& Pad, DWORD& Game, DWORD& Menu )
@@ -345,6 +389,17 @@ void WiiInputMerge( const FWiiRawPads& Raw, FWiiPadFrame& Frame )
 		WiiRadialStick( Pad.SubStickX, Pad.SubStickY, 64.f, X, Y, Length );
 		WiiSelectStick( X, Y, Length, Frame.LookX, Frame.LookY, BestLook );
 	}
+
+	if( Raw.DRC.Connected )
+	{
+		WiiAddDRCButtons( Raw.DRC.Held, Frame.GameButtons, Frame.MenuButtons );
+		// libwiidrc sticks reach about +-75, up is positive like the GC pad.
+		FLOAT X, Y, Length;
+		WiiRadialStick( Raw.DRC.StickX, Raw.DRC.StickY, 72.f, X, Y, Length );
+		WiiSelectStick( X, Y, Length, Frame.MoveX, Frame.MoveY, BestMove );
+		WiiRadialStick( Raw.DRC.SubStickX, Raw.DRC.SubStickY, 72.f, X, Y, Length );
+		WiiSelectStick( X, Y, Length, Frame.LookX, Frame.LookY, BestLook );
+	}
 	unguard;
 }
 
@@ -416,6 +471,7 @@ static DOUBLE GUSBMouseLastX = 0.0;
 static DOUBLE GUSBMouseLastY = 0.0;
 static DWORD GSuppressedWiimote[4];
 static _WORD GSuppressedPAD[4];
+static _WORD GSuppressedDRC;
 static FWiiRawPads GLastRaw;
 static FLOAT GMenuRepeat[4];
 static UBOOL GBotStepHeld[2];
@@ -746,6 +802,34 @@ static UBOOL WiiInputReadMenuCursor( UConsole* Console, FLOAT& MouseX, FLOAT& Mo
 	return 1;
 }
 
+static UProperty* WiiInputFindProperty( UObject* Object, UClass* Type, const TCHAR* Name );
+
+// Called for every menu string, so the property lookups are kept per class.
+FLOAT WiiInputMenuScale( UViewport* Viewport )
+{
+	static UClass* ConsoleClass = NULL;
+	static UClass* RootClass = NULL;
+	static UProperty* RootProp = NULL;
+	static UProperty* ScaleProp = NULL;
+	UObject* Console = Viewport ? Viewport->Console : NULL;
+	if( !Console )
+		return 1.f;
+	if( Console->GetClass()!=ConsoleClass )
+	{
+		ConsoleClass = Console->GetClass();
+		RootProp = WiiInputFindProperty( Console, UObjectProperty::StaticClass(), TEXT("Root") );
+	}
+	UObject* Root = RootProp ? *(UObject**)((BYTE*)Console+RootProp->Offset) : NULL;
+	if( !Root )
+		return 1.f;
+	if( Root->GetClass()!=RootClass )
+	{
+		RootClass = Root->GetClass();
+		ScaleProp = WiiInputFindProperty( Root, UFloatProperty::StaticClass(), TEXT("GUIScale") );
+	}
+	return ScaleProp ? *(FLOAT*)((BYTE*)Root+ScaleProp->Offset) : 1.f;
+}
+
 static UProperty* WiiInputFindProperty( UObject* Object, UClass* Type, const TCHAR* Name )
 {
 	if( !Object )
@@ -819,6 +903,9 @@ static UBOOL WiiInputStepBotCount( UViewport* Viewport, INT Direction )
 			for( MaxValue=9; --MaxLength>0; )
 				MaxValue = MaxValue*10+9;
 	}
+#ifdef PLATFORM_WII
+	MaxValue = Min( MaxValue, WII_MAX_BOTS );
+#endif
 	INT Value = appAtoi( **(FString*)((BYTE*)EditBox+ValueProp->Offset) );
 	INT NewValue = Clamp( Value+Direction, 0, MaxValue );
 	if( NewValue==Value )
@@ -917,6 +1004,12 @@ static UBOOL WiiInputBuildDownRaw( const FWiiRawPads& Raw, FWiiRawPads& Down )
 			Down.PAD[Channel].TriggerR = Now.TriggerR;
 		AnyDown |= Down.PAD[Channel].Held!=0 || Down.PAD[Channel].TriggerL>100 || Down.PAD[Channel].TriggerR>100;
 	}
+	if( Raw.DRC.Connected )
+	{
+		Down.DRC.Connected = 1;
+		Down.DRC.Held = Raw.DRC.Held & (_WORD)~(GLastRaw.DRC.Connected ? GLastRaw.DRC.Held : 0);
+		AnyDown |= Down.DRC.Held!=0;
+	}
 	return AnyDown;
 }
 
@@ -956,6 +1049,8 @@ static void WiiInputFilterSuppressed( const FWiiRawPads& Raw, FWiiRawPads& Filte
 		if( GSuppressedPAD[Channel] & PAD_TRIGGER_L ) Filtered.PAD[Channel].TriggerL = 0;
 		if( GSuppressedPAD[Channel] & PAD_TRIGGER_R ) Filtered.PAD[Channel].TriggerR = 0;
 	}
+	GSuppressedDRC &= Raw.DRC.Connected ? Raw.DRC.Held : 0;
+	Filtered.DRC.Held &= (_WORD)~GSuppressedDRC;
 }
 
 static void WiiInputBuildDesiredKeys( EWiiInputMode Mode, const FWiiPadFrame& Frame, BYTE* Desired )
@@ -1131,6 +1226,7 @@ void WiiInputUpdate( UEngine* Engine, UWiiViewport* Viewport, UBOOL Reset )
 			if( Raw.PAD[Channel].TriggerL>100 ) GSuppressedPAD[Channel] |= PAD_TRIGGER_L;
 			if( Raw.PAD[Channel].TriggerR>100 ) GSuppressedPAD[Channel] |= PAD_TRIGGER_R;
 		}
+		GSuppressedDRC = Raw.DRC.Connected ? Raw.DRC.Held : 0;
 		GMenuRepeat[0] = GMenuRepeat[1] = GMenuRepeat[2] = GMenuRepeat[3] = 0.f;
 		GLastIRValid = 0;
 		GInputOwner = Viewport;
@@ -1162,6 +1258,7 @@ void WiiInputUpdate( UEngine* Engine, UWiiViewport* Viewport, UBOOL Reset )
 				if( Down.PAD[Channel].TriggerL>100 ) GSuppressedPAD[Channel] |= PAD_TRIGGER_L;
 				if( Down.PAD[Channel].TriggerR>100 ) GSuppressedPAD[Channel] |= PAD_TRIGGER_R;
 			}
+			GSuppressedDRC |= Down.DRC.Held & (_WORD)~WIIDRC_BUTTON_PLUS;
 		}
 	}
 	GLastRaw = Raw;

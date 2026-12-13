@@ -820,6 +820,11 @@ public:
 	{}
 	virtual void Load()=0;
 	virtual void Unload()=0;
+#ifdef PLATFORM_WII
+	// Lets the Wii audio stream a song from the package instead of loading it in one block.
+	FArchive* GetSavedAr() const { return SavedAr; }
+	INT GetSavedPos() const { return SavedPos; }
+#endif
 };
 
 //

@@ -8,9 +8,26 @@ Revision history:
 
 #include "EnginePrivate.h"
 #include "UnNet.h"
+#ifdef PLATFORM_WII
+#include "FMallocWii.h"
+#endif
 
 // Forward declaration
 QSORT_RETURN CDECL CompareHits( const FCheckResult* A, const FCheckResult* B );
+
+#ifdef PLATFORM_WII
+// Botpack.Bot is script only; its name exists once Botpack is loaded, so it is not cached.
+static UBOOL WiiIsBotClass( UClass* Class )
+{
+	FName BotName( TEXT("Bot"), FNAME_Find );
+	if( BotName == NAME_None )
+		return 0;
+	for( UClass* SuperClass=Class; SuperClass; SuperClass=SuperClass->GetSuperClass() )
+		if( SuperClass->GetFName() == BotName )
+			return 1;
+	return 0;
+}
+#endif
 
 /*-----------------------------------------------------------------------------
 	Level actor management.
@@ -55,6 +72,20 @@ AActor* ULevel::SpawnActor
 		debugf( NAME_Warning, TEXT("SpawnActor failed because class %s has bStatic or bNoDelete"), Class->GetName() );
 		return NULL;		
 	}
+#ifdef PLATFORM_WII
+	if( !GIsEditor && GetLevelInfo()->NetMode != NM_Client && WiiIsBotClass(Class) )
+	{
+		INT BotCount = 0;
+		for( INT i=0; i<Actors.Num(); i++ )
+			if( Actors(i) && !Actors(i)->bDeleteMe && WiiIsBotClass(Actors(i)->GetClass()) )
+				BotCount++;
+		if( BotCount >= WII_MAX_BOTS )
+		{
+			debugf( NAME_Warning, TEXT("SpawnActor failed: Wii bot limit (%i) reached"), WII_MAX_BOTS );
+			return NULL;
+		}
+	}
+#endif
 
 	// Use class's default actor as a template.
 	if( !Template )

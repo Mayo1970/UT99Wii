@@ -207,6 +207,9 @@ void* FMallocWii::Realloc( void* Original, DWORD NewSize, const TCHAR* Tag )
 		IRQ_Restore( InterruptLevel );
 		return Original;
 	}
+	// As in Malloc, the MEM1 hot reserve gives way once MEM2 is full.
+	if( !Result && PreferMem1 && !Hot )
+		Result = Mem1.Malloc(NewSize);
 	if( Result )
 		UpdateCombinedStats();
 	IRQ_Restore( InterruptLevel );

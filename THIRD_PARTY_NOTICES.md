@@ -59,6 +59,37 @@ Additional notices in upstream files:
 - `Source/libxmp-lite/src/loaders/itsex.c` identifies its IT sample decompressor as public domain by Olivier Lapicque and notes buffering changes by Alice Rowan (2023–2024).
 - `Source/libxmp-lite/src/md5.c` and `Source/libxmp-lite/src/md5.h` include the public-domain notice: "This code is in the public domain; do with it what you wish." The MD5 algorithm implementation credits Colin Plumb (1993) and claims no copyright.
 
+### libwiidrc
+
+- Files: `Source/libwiidrc/src`, `Source/libwiidrc/include/wiidrc/wiidrc.h`, and `Source/libwiidrc/LICENSE` (upstream source is unmodified).
+- Version: commit 4e15620 (2017-10-28).
+- Source: https://github.com/FIX94/libwiidrc
+- Licence: MIT.
+
+```
+MIT License
+
+Copyright (c) 2017 FIX94
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ### Tri Stripper
 
 - Files: `Source/DCUtil/Inc/tri_stripper.h`, `Source/DCUtil/Inc/public_types.h`, `Source/DCUtil/Inc/detail/*`, `Source/DCUtil/Src/tri_stripper.cpp`, `Source/DCUtil/Src/connectivity_graph.cpp`, `Source/DCUtil/Src/policy.cpp`

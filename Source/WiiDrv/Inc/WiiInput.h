@@ -75,10 +75,22 @@ struct FWiiRawPAD
 	INT TriggerR;
 };
 
+// Wii U GamePad (libwiidrc); only in a Wii U VC inject with a patched fw.img.
+struct FWiiRawDRC
+{
+	UBOOL Connected;
+	_WORD Held;
+	INT StickX;
+	INT StickY;
+	INT SubStickX;
+	INT SubStickY;
+};
+
 struct FWiiRawPads
 {
 	FWiiRawWiimote Wiimote[4];
 	FWiiRawPAD PAD[4];
+	FWiiRawDRC DRC;
 };
 
 struct FWiiPadFrame

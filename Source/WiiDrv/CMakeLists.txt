@@ -24,7 +24,7 @@ target_include_directories(${PROJECT_NAME}
   ${WII_INI_GENERATED_DIR}
 )
 
-target_link_libraries(${PROJECT_NAME} Engine Core xmplite)
+target_link_libraries(${PROJECT_NAME} Engine Core xmplite wiidrc)
 target_compile_definitions(${PROJECT_NAME} PRIVATE WIIDRV_EXPORTS UPACKAGE_NAME=${PROJECT_NAME})
 
 if(UT99WII_DRV_TEST)

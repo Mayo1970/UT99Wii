@@ -3213,6 +3213,11 @@ UObject* UObject::StaticConstructObject
 			UObject* SavedOuter = Result->Outer;
 			FName SavedName = Result->Name;
 			DWORD SavedFlags = Result->ObjectFlags;
+			// The constructor zeroes these too: a zeroed HashNext cuts the hash chain and hides the objects after it.
+			UObject* SavedHashNext = Result->HashNext;
+			FStateFrame* SavedStateFrame = Result->StateFrame;
+			ULinkerLoad* SavedLinker = Result->_Linker;
+			INT SavedLinkerIndex = Result->_LinkerIndex;
 
 			// Save ALL actor data (everything after UObject header)
 			INT StartOffset = sizeof(UObject);
@@ -3233,6 +3238,10 @@ UObject* UObject::StaticConstructObject
 			Result->Outer = SavedOuter;
 			Result->Name = SavedName;
 			Result->ObjectFlags = SavedFlags;
+			Result->HashNext = SavedHashNext;
+			Result->StateFrame = SavedStateFrame;
+			Result->_Linker = SavedLinker;
+			Result->_LinkerIndex = SavedLinkerIndex;
 
 			// Restore ALL actor data
 			if( ActorDataSize > 0 && SavedActorData )

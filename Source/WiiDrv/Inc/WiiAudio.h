@@ -51,6 +51,7 @@ WIIDRV_API UBOOL WiiAudioFinished( FWiiAudioHandle Handle );
 WIIDRV_API void WiiAudioStopSample( const FWiiAudioSample* Sample );
 WIIDRV_API void WiiAudioStopAll();
 WIIDRV_API void* WiiAudioMusicLoad( const void* Data, INT Size );
+WIIDRV_API void* WiiAudioMusicLoadStream( FArchive& Ar, INT Size );
 WIIDRV_API UBOOL WiiAudioMusicGetInfo( void* Context, INT& Channels, INT& Orders, INT& HigherOrder, INT& LastOrder );
 WIIDRV_API UBOOL WiiAudioMusicPlay( void* Context, INT Order );
 WIIDRV_API void WiiAudioMusicStop( void* Context );

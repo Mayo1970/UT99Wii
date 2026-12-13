@@ -109,7 +109,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	grep -q "^ViewportManager=WiiDrv.WiiClient$" "/src/$OUT/readback-UnrealTournament.ini" || { echo "SETTINGS FAIL phase c Wii ini missing"; exit 1; }
 	grep -q "^IniVersion=1$" "/src/$OUT/readback-User.ini" || { echo "SETTINGS FAIL phase c User.ini defaults missing"; exit 1; }
 
-	sed -i "/^DefaultServerGame=/d; s/^SafeArea=.*/SafeArea=0/; s/^UpdateServerAddress=.*/UpdateServerAddress=203.0.113.1/; s/^IniVersion=5$/IniVersion=1/" "/src/$OUT/readback-UnrealTournament.ini"
+	sed -i "/^DefaultServerGame=/d; s/^SafeArea=.*/SafeArea=0/; s/^UpdateServerAddress=.*/UpdateServerAddress=203.0.113.1/; s/^GUIScale=.*/GUIScale=1.000000/; s/^IniVersion=6$/IniVersion=1/" "/src/$OUT/readback-UnrealTournament.ini"
 	sed -i "/^IRYawRange=/d; s/^IniVersion=1$/IniVersion=0/" "/src/$OUT/readback-User.ini"
 	sed -i "/^\[Engine.Input\]/a F12=Button bFire | Fire" "/src/$OUT/readback-User.ini"
 	mcopy -o -i "$SD" "/src/$OUT/readback-UnrealTournament.ini" ::/apps/ut99wii/System/UnrealTournament.ini
@@ -118,8 +118,9 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	run_phase d
 	copy_ini_out
 	grep -q "^DefaultServerGame=Botpack.DeathMatchPlus$" "/src/$OUT/readback-UnrealTournament.ini" || { echo "SETTINGS FAIL phase d default key not merged"; exit 1; }
-	grep -q "^IniVersion=5$" "/src/$OUT/readback-UnrealTournament.ini" || { echo "SETTINGS FAIL phase d version not updated"; exit 1; }
+	grep -q "^IniVersion=6$" "/src/$OUT/readback-UnrealTournament.ini" || { echo "SETTINGS FAIL phase d version not updated"; exit 1; }
 	grep -q "^SafeArea=7$" "/src/$OUT/readback-UnrealTournament.ini" || { echo "SETTINGS FAIL phase d forced key not updated"; exit 1; }
+	grep -q "^GUIScale=1.5$" "/src/$OUT/readback-UnrealTournament.ini" || { echo "SETTINGS FAIL phase d menu scale not forced"; exit 1; }
 	[ "$(grep -c "^UpdateServerAddress=0.0.0.0$" "/src/$OUT/readback-UnrealTournament.ini")" -eq 2 ] || { echo "SETTINGS FAIL phase d update server keys not forced"; exit 1; }
 	grep -q "^F12=Button bFire | Fire$" "/src/$OUT/readback-User.ini" || { echo "SETTINGS FAIL phase d binding lost"; exit 1; }
 	grep -q "^IRYawRange=50.0$" "/src/$OUT/readback-User.ini" || { echo "SETTINGS FAIL phase d User.ini default key not merged"; exit 1; }

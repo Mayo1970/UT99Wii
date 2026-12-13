@@ -2,6 +2,7 @@
 #include "Engine.h"
 #include "FWiiProfile.h"
 #include "WiiDrv.h"
+#include "FMallocWii.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -99,6 +100,14 @@ namespace
 		return Level && Level->GetOuter() ? Level->GetOuter()->GetName() : TEXT("None");
 	}
 
+	// The window report runs after a map change, when the old level can already be freed.
+	static TCHAR GProfileLastMapName[64];
+	static void ProfileSetLevel( ULevel* Level )
+	{
+		GProfileLastLevel = Level;
+		appStrncpy( GProfileLastMapName, ProfileMapName(Level), ARRAY_COUNT(GProfileLastMapName) );
+	}
+
 	static void ClearProfileWindow()
 	{
 		appMemzero( &GProfileWindow, sizeof(GProfileWindow) );
@@ -110,7 +119,7 @@ namespace
 		DOUBLE D = N ? (DOUBLE)N : 1.0;
 		DOUBLE AvgFrame = GProfileWindow.Sum[0] / D;
 		DOUBLE FPS = AvgFrame>0.0 ? 1000.0 / AvgFrame : 0.0;
-		const TCHAR* MapName = ProfileMapName(GProfileLastLevel);
+		const TCHAR* MapName = GProfileLastMapName;
 		debugf( TEXT("PROF n=%d fps=%.1f frame=%.1f/%.1f tick=%.1f script=%.1f render=%.1f gx=%.1f gpu=%.1f vsync=%.1f other=%.1f tex=%.1f/%.0fK/%.1f draws=%.0f presents=%u missed=%u map=%s prims=%.1f verts=%.1f texobj=%.1f tlut=%.1f evict=%.1f traces=%.1f pchecks=%.1f file=%.1f/%.1f/%.0fK/%.1f"),
 			N, FPS, AvgFrame, N ? GProfileWindow.Worst.FrameMs : 0.f,
 			GProfileWindow.Sum[1]/D, GProfileWindow.Sum[2]/D, GProfileWindow.Sum[3]/D,
@@ -186,7 +195,7 @@ namespace
 		debugf( TEXT("PROFSPIKE frame=%.1f at=%u tick=%.1f script=%.1f render=%.1f gx=%.1f gpu=%.1f other=%.1f tex=%u/%.0fK/%.1f file=%u/%u/%u/%.0fK/%.1f draws=%u evict=%u map=%s s0=%u s1=%u"),
 			F.FrameMs, FrameNumber, F.TickMs, F.ScriptMs, F.RenderMs, F.GXMs, F.GPUMs, F.OtherMs,
 			F.TexUploads, F.TexBytes/1024.0, F.TexMs, F.FileOpens, F.FileReads, F.FileSeeks, F.FileReadBytes/1024.0, F.FileMs,
-			F.DrawCalls, F.TextureEvictions, ProfileMapName(GProfileLastLevel), GProfileFrameSampleStart, ProfileSampleIndex() );
+			F.DrawCalls, F.TextureEvictions, GProfileLastMapName, GProfileFrameSampleStart, ProfileSampleIndex() );
 	}
 }
 
@@ -202,7 +211,7 @@ void WiiProfileStartup()
 	DWORD Cost = appCycles() - Start;
 	debugf( TEXT("PROFOVERHEAD pairs=1000 cycles=%u per=%.2f"), Cost, Cost/1000.f );
 	WiiProfileResetFrame();
-	GProfileLastLevel = NULL;
+	ProfileSetLevel( NULL );
 	GProfileSummaryPrinted = 0;
 	GProfileMeasuredFrames = 0;
 	GProfileTotalFrameMs = 0.0;
@@ -227,7 +236,7 @@ void WiiProfileStartup()
 void WiiProfileBeginFrames( UEngine* Engine )
 {
 	UGameEngine* Game = Cast<UGameEngine>( Engine );
-	GProfileLastLevel = Game ? Game->GLevel : NULL;
+	ProfileSetLevel( Game ? Game->GLevel : NULL );
 	WiiProfileResetFrame();
 }
 
@@ -240,7 +249,7 @@ void WiiProfileFrame( UEngine* Engine, DWORD FrameCycles, DWORD FrameNumber )
 	if( LevelChanged || (DOUBLE)FrameCycles*GSecondsPerCycle>1.0 )
 	{
 		FinishProfileWindow();
-		GProfileLastLevel = Level;
+		ProfileSetLevel( Level );
 		DWORD DiscCalls, DiscSectors;
 		FLOAT DiscMs;
 		WiiDrvDiscReadStats( DiscCalls, DiscSectors, DiscMs );
@@ -365,6 +374,47 @@ namespace
 	static INT GProfileLastBotIndex = INDEX_NONE;
 	static TCHAR GProfileExpectedMap[128];
 
+	static const TCHAR* ProfileGameClass( const TCHAR* Map )
+	{
+		if( appStrnicmp(Map,TEXT("CTF-"),4)==0 ) return TEXT("Botpack.CTFGame");
+		if( appStrnicmp(Map,TEXT("DOM-"),4)==0 ) return TEXT("Botpack.Domination");
+		if( appStrnicmp(Map,TEXT("AS-"),3)==0 ) return TEXT("Botpack.Assault");
+		return TEXT("Botpack.DeathMatchPlus");
+	}
+#ifdef UT99WII_PROFILE_CYCLE
+	// Map cycle (long session): each map plays UT99WII_PROFILE_SECONDS, then the next one opens.
+	static const ANSICHAR* GProfileCycleNext = UT99WII_PROFILE_CYCLE;
+	static INT GProfileCycleLoads = 0;
+	// Free memory at each map change: a long session must not lose memory map after map.
+	static void ProfileCycleReport( const TCHAR* When )
+	{
+		debugf( TEXT("PROFCYCLEREPORT %s"), When );
+		appWiiMemLog( *GLog, When );
+	}
+
+	static UBOOL ProfileCycleOpenNext( UGameEngine* Game )
+	{
+		if( !*GProfileCycleNext || !Game->Client || !Game->Client->Viewports.Num() )
+			return 0;
+		INT Len = 0;
+		while( GProfileCycleNext[Len] && GProfileCycleNext[Len]!=',' && Len<ARRAY_COUNT(GProfileExpectedMap)-1 )
+		{
+			GProfileExpectedMap[Len] = FromAnsi(GProfileCycleNext[Len]);
+			Len++;
+		}
+		GProfileExpectedMap[Len] = 0;
+		GProfileCycleNext += Len;
+		if( *GProfileCycleNext==',' )
+			GProfileCycleNext++;
+		GProfileCycleLoads++;
+		ProfileCycleReport( TEXT("before-open") );
+		debugf( TEXT("PROFCYCLE load=%i map=%s"), GProfileCycleLoads, GProfileExpectedMap );
+		Game->Client->Viewports(0)->Exec( *FString::Printf(TEXT("open %s?Game=%s?TimeLimit=0?FragLimit=0"),
+			GProfileExpectedMap, ProfileGameClass(GProfileExpectedMap)), *GLog );
+		return 1;
+	}
+#endif
+
 	// Statistical CPU sampler: a decrementer tick task reads the interrupted thread's saved context.
 	enum { SAMPLE_WORDS=16, SAMPLE_FRAMES=SAMPLE_WORDS-3, SAMPLE_WALK=96 };
 	static KTickTask GSampleTask;
@@ -474,8 +524,8 @@ namespace
 const TCHAR* WiiProfileRunStartupCommandLine()
 {
 	static TCHAR CommandLine[512];
-	appSprintf( CommandLine, TEXT("%s?Game=Botpack.DeathMatchPlus?TimeLimit=0?FragLimit=0 INI=UnrealTournament.ini USERINI=User.ini"),
-		appFromAnsi(UT99WII_PROFILE_MAP) );
+	appSprintf( CommandLine, TEXT("%s?Game=%s?TimeLimit=0?FragLimit=0 INI=UnrealTournament.ini USERINI=User.ini"),
+		appFromAnsi(UT99WII_PROFILE_MAP), ProfileGameClass(appFromAnsi(UT99WII_PROFILE_MAP)) );
 	return CommandLine;
 }
 
@@ -507,6 +557,9 @@ UBOOL WiiProfileRunTick( UEngine* Engine )
 		{
 			GProfileRunLoaded = 1;
 			GProfileRunStart = Now;
+#ifdef UT99WII_PROFILE_CYCLE
+			ProfileCycleReport( TEXT("after-load") );
+#endif
 			GProfileLastBotChange = Now-5.0;
 			if( Game->Client && Game->Client->Viewports.Num() && Game->Client->Viewports(0)->Actor )
 				Game->Client->Viewports(0)->Actor->bReadyToPlay = 1;
@@ -524,9 +577,19 @@ UBOOL WiiProfileRunTick( UEngine* Engine )
 		GProfileRunFailure = TEXT("engine_error");
 		return 1;
 	}
+#ifdef UT99WII_PROFILE_CYCLE
+	// The sampler buffer would change the heap being measured.
+	if( Now-GProfileRunStart >= UT99WII_PROFILE_SECONDS && ProfileCycleOpenNext(Game) )
+	{
+		GProfileRunLoaded = 0;
+		GProfileRunWaitStart = appSeconds();
+		return 0;
+	}
+#elif !defined(UT99WII_PROFILE_NOSAMPLE)
 	// Skip the precache frame and the first spawns.
 	if( !GSampleStarted && Now-GProfileRunStart>=3.0 )
 		SampleStart();
+#endif
 	if( Now-GProfileRunStart >= UT99WII_PROFILE_SECONDS )
 	{
 		SampleStop();

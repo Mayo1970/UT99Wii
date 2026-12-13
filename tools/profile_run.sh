@@ -9,6 +9,12 @@ MAP="$(printenv MAP)"
 BOTS="$(printenv BOTS)"
 [ -n "$BOTS" ] || BOTS=8
 DURATION="$(printenv DURATION)"
+# CYCLE: comma list of maps loaded after MAP, DURATION seconds each (long session memory test).
+CYCLE="$(printenv CYCLE)"
+# SAMPLE=0 drops the CPU sampler, whose buffer (about 70 KB per second) changes memory results.
+SAMPLE="$(printenv SAMPLE)"
+[ -n "$SAMPLE" ] || SAMPLE=1
+case $SAMPLE in 0) NOSAMPLE=ON ;; 1) NOSAMPLE=OFF ;; *) echo "SAMPLE must be 0 or 1"; exit 1 ;; esac
 [ -n "$DURATION" ] || DURATION=60
 TRACE_VERIFY="$(printenv TRACE_VERIFY)"
 [ -n "$TRACE_VERIFY" ] || TRACE_VERIFY=0
@@ -45,6 +51,9 @@ for f in System/Core.u System/Engine.u System/BotPack.u System/UTMenu.u System/I
 	System/Core.int System/Engine.int System/Botpack.int Maps/Entry.unr "Maps/$MAP.unr"; do
 	[ -s "$ROOT/files/$f" ] || missing "files/$f"
 done
+OLDIFS=$IFS; IFS=,
+for m in $CYCLE; do [ -s "$ROOT/files/Maps/$m.unr" ] || missing "files/Maps/$m.unr"; done
+IFS=$OLDIFS
 for d in Textures Sounds Music; do
 	[ -d "$ROOT/files/$d" ] || missing "files/$d/"
 	find "$ROOT/files/$d" -type f -print -quit | grep -q . || missing "files/$d contents"
@@ -73,7 +82,7 @@ sh "$ROOT/tools/docker-make.sh" cmake -S Source -B "$BUILD_OUT" -G Ninja \
 	-DCMAKE_TOOLCHAIN_FILE=/src/Source/cmake/Wii.toolchain.cmake \
 	-DUT99WII_PROFILE=ON -DUT99WII_PROFILE_RUN=ON -DUT99WII_LOG_FILE=OFF \
 	"-DUT99WII_TRACE_VERIFY=$TRACE_VERIFY" \
-	"-DUT99WII_PROFILE_MAP=$MAP" "-DUT99WII_PROFILE_SECONDS=$DURATION" >/dev/null \
+	"-DUT99WII_PROFILE_MAP=$MAP" "-DUT99WII_PROFILE_SECONDS=$DURATION" "-DUT99WII_PROFILE_CYCLE=$CYCLE" "-DUT99WII_PROFILE_NOSAMPLE=$NOSAMPLE" >/dev/null \
 	|| fail "Wii profiling configuration failed"
 sh "$ROOT/tools/docker-make.sh" cmake --build "$BUILD_OUT" --target UT99Wii >/dev/null \
 	|| fail "Wii profiling build failed"
@@ -90,6 +99,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	MAP=$4
 	GFX=$5
 	SYNCGPU=$7
+	CYCLE=$8
 	if [ "$SYNCGPU" = 1 ]; then CPU_THREAD=True; GPU_SYNC=True; else CPU_THREAD=False; GPU_SYNC=False; fi
 	SD=/tmp/sd.raw
 	U=/tmp/user
@@ -136,6 +146,11 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	mcopy -i "$SD" "$OUT/ini/UnrealTournament.ini" "$OUT/ini/User.ini" ::/apps/ut99wii/System/ \
 		|| setup_fail "cannot copy benchmark inis"
 	mcopy -i "$SD" Maps/Entry.unr "Maps/$MAP.unr" ::/apps/ut99wii/Maps/ || setup_fail "cannot copy maps"
+	OLDIFS=$IFS; IFS=,
+	for M in $CYCLE; do
+		mcopy -D o -i "$SD" "Maps/$M.unr" ::/apps/ut99wii/Maps/ || setup_fail "cannot copy cycle map $M"
+	done
+	IFS=$OLDIFS
 	for DIR in Textures Sounds Music; do
 		mcopy -s -i "$SD" "$DIR"/* "::/apps/ut99wii/$DIR/" || setup_fail "cannot copy $DIR files"
 	done
@@ -166,7 +181,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --shm-size=4g -v "$(winpath "$ROOT"):/src" -w
 	# The CPU sampler writes next to the game; the file name is unique on the card.
 	SAMPLES=$(mdir -/ -b -i "$SD" :: 2>/dev/null | grep -i "prof_samples.bin" | head -n 1)
 	[ -z "$SAMPLES" ] || mcopy -n -i "$SD" "$SAMPLES" "$OUT/prof_samples.bin" || true
-' sh "$OUT" "$BUILD_OUT" "$TIMEOUT" "$MAP" "$GFX" "$SD_CLUSTER_KB" "$SYNCGPU" || fail "Dolphin invocation failed"
+' sh "$OUT" "$BUILD_OUT" "$TIMEOUT" "$MAP" "$GFX" "$SD_CLUSTER_KB" "$SYNCGPU" "$CYCLE" || fail "Dolphin invocation failed"
 if [ -s "$ROOT/$OUT/prof_samples.bin" ]; then
 	sh "$ROOT/tools/docker-make.sh" powerpc-eabi-nm -C -n --defined-only "$BUILD_OUT/WiiLaunch/UT99Wii.elf" > "$ROOT/$OUT/syms.txt" \
 		|| fail "cannot read ELF symbols"
@@ -177,8 +192,8 @@ fi
 
 LOG="$ROOT/$OUT/dolphin.log"
 [ -f "$LOG" ] || fail "Dolphin log missing"
-grep -aE 'PROF(OVERHEAD|LOAD| n=|WORST|SUM|SPIKE|TEX|PRIME|SCRIPTTEX)|TRACECACHE|TRACEVERIFY' "$LOG" \
-	| sed -E 's/^.*((PROF(OVERHEAD|LOAD| n=|WORST|SUM|SPIKE|TEX|PRIME|SCRIPTTEX)|TRACECACHE|TRACEVERIFY).*)$/\1/' \
+grep -aE 'PROF(OVERHEAD|LOAD| n=|WORST|SUM|SPIKE|TEX|PRIME|SCRIPTTEX|CYCLE)|TRACECACHE|TRACEVERIFY|Memory \[|out of memory' "$LOG" \
+	| sed -E 's/^.*((PROF(OVERHEAD|LOAD| n=|WORST|SUM|SPIKE|TEX|PRIME|SCRIPTTEX|CYCLE)|TRACECACHE|TRACEVERIFY|Memory \[|Wii out of memory).*)$/\1/' \
 	| tr -d '\r' > "$ROOT/$OUT/prof.txt" || true
 cat "$ROOT/$OUT/prof.txt"
 STATUS="$(cat "$ROOT/$OUT/run.status" 2>/dev/null || true)"

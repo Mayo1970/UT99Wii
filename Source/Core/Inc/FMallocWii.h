@@ -11,6 +11,10 @@ static constexpr size_t WII_GCACHE_BYTES = 4u * 1024u * 1024u;
 static constexpr size_t WII_MEM1_HOT_RESERVE = 2u * 1024u * 1024u;
 static constexpr size_t WII_LARGE_ALLOC = 32u * 1024u;
 static constexpr size_t WII_MAIN_STACK_BYTES = 1u * 1024u * 1024u;
+#ifdef PLATFORM_WII
+// More bots run out of memory; tested with 8.
+static constexpr INT WII_MAX_BOTS = 8;
+#endif
 
 class CORE_API FMallocWii : public FMalloc
 {

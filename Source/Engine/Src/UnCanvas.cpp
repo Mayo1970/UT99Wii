@@ -12,6 +12,7 @@ Revision history:
 
 #if PLATFORM_WII
 void WiiInputScaleMenuCursor( UViewport* Viewport, UTexture* Texture, FLOAT OrgX, FLOAT OrgY, FLOAT& X, FLOAT& Y, FLOAT& XL, FLOAT& YL );
+FLOAT WiiInputMenuScale( UViewport* Viewport );
 #endif
 
 /*-----------------------------------------------------------------------------
@@ -324,6 +325,100 @@ static inline void GetCharSize( UFont* Font, TCHAR InCh, INT& Width, INT& Height
 	}
 	unguardSlow;
 }
+
+#if PLATFORM_WII
+// UWindow has fonts for GUIScale 1 and 2 only and text does not scale.
+// Between them, pick the next larger Tahoma and the factor that shrinks it to the GUI scale.
+static UFont* WiiMenuFont( UCanvas* Canvas, UFont* Font, FLOAT& Scale )
+{
+	static const FName NAME_UWindowFonts( TEXT("UWindowFonts") );
+	static const FName SourceNames[4] = { FName(TEXT("Tahoma10")), FName(TEXT("TahomaB10")), FName(TEXT("Tahoma20")), FName(TEXT("TahomaB20")) };
+	static const TCHAR* const LargerNames[4] = { TEXT("UWindowFonts.Tahoma20"), TEXT("UWindowFonts.TahomaB20"), TEXT("UWindowFonts.Tahoma30"), TEXT("UWindowFonts.TahomaB30") };
+	static const FLOAT LargerRatio[4] = { 2.f, 2.f, 1.5f, 1.5f };
+	static UFont* Larger[4];
+
+	Scale = 1.f;
+	INT Index = 0;
+	while( Index<4 && Font->GetFName()!=SourceNames[Index] )
+		++Index;
+	if( Index==4 || !Font->GetOuter() || Font->GetOuter()->GetFName()!=NAME_UWindowFonts )
+		return Font;
+	FLOAT GUIScale = WiiInputMenuScale( Canvas->Viewport );
+	if( GUIScale<=1.f || GUIScale>=2.f )
+		return Font;
+	if( !Larger[Index] )
+	{
+		Larger[Index] = LoadObject<UFont>( NULL, LargerNames[Index], NULL, LOAD_NoWarn, NULL );
+		if( !Larger[Index] )
+			return Font;
+		Larger[Index]->AddToRoot();
+	}
+	Scale = GUIScale / LargerRatio[Index];
+	return Larger[Index];
+}
+
+// DrawString with clipping, for a scaled font.
+static void WiiDrawStringScaled( DWORD Flags, UCanvas* Canvas, UFont* Font, FLOAT Scale, const TCHAR* Text, FPlane Color, UBOOL HandleAmpersand )
+{
+	FTextureInfo Info;
+	UTexture* Locked = NULL;
+	FLOAT LineX = Canvas->CurX, UnderlineWidth = 0.f;
+	UBOOL DrawUnderline = 0;
+	for( INT i=0; Text[i]; i++ )
+	{
+		UBOOL UnderlineNext = 0;
+		INT Ch = (TCHARU)Text[i];
+		if( HandleAmpersand )
+		{
+			if( DrawUnderline )
+				Ch = (TCHARU)('_');
+			if( Text[i]=='&' )
+			{
+				if( !Text[i+1] )
+					break;
+				if( Text[i+1]!='&' )
+				{
+					UnderlineNext = 1;
+					Ch = (TCHARU)Text[i+1];
+				}
+			}
+		}
+		INT Page = Ch / Font->CharactersPerPage;
+		INT Index = Ch - Page*Font->CharactersPerPage;
+		if( Page>=Font->Pages.Num() || !Font->Pages(Page).Texture || Index>=Font->Pages(Page).Characters.Num() )
+			continue;
+		UTexture* Tex = Font->Pages(Page).Texture;
+		FFontCharacter& Char = Font->Pages(Page).Characters(Index);
+
+		FLOAT U = Char.StartU, V = Char.StartV, VL = Char.VSize;
+		FLOAT UL = DrawUnderline ? Min( UnderlineWidth, (FLOAT)Char.USize ) : (FLOAT)Char.USize;
+		FLOAT X = LineX, Y = Canvas->CurY;
+		FLOAT Right = Min( X+UL*Scale, Canvas->ClipX ), Bottom = Min( Y+VL*Scale, Canvas->ClipY );
+		if( X<0.f ) { U -= X/Scale; X = 0.f; }
+		if( Y<0.f ) { V -= Y/Scale; Y = 0.f; }
+		if( Right>X && Bottom>Y && !(Flags & PF_Invisible) )
+		{
+			if( Tex!=Locked )
+			{
+				if( Locked )
+					Locked->Unlock( Info );
+				Tex->Lock( Info, Canvas->Viewport->CurrentTime, 0, Canvas->Viewport->RenDev );
+				Locked = Tex;
+			}
+			Canvas->Viewport->RenDev->DrawTile( Canvas->Frame, Info, Canvas->OrgX+X, Canvas->OrgY+Y, Right-X, Bottom-Y,
+				U, V, (Right-X)/Scale, (Bottom-Y)/Scale, NULL, Canvas->Z, Color, FPlane(0,0,0,0), Flags );
+		}
+
+		if( UnderlineNext )
+			UnderlineWidth = Char.USize;
+		else
+			LineX += (DrawUnderline ? UnderlineWidth : (FLOAT)Char.USize)*Scale + Canvas->SpaceX;
+		DrawUnderline = UnderlineNext;
+	}
+	if( Locked )
+		Locked->Unlock( Info );
+}
+#endif
 
 //
 // Compute size and optionally print text with word wrap.
@@ -736,6 +831,15 @@ void UCanvas::execDrawTextClipped( FFrame& Stack, RESULT_DECL )
 	:	                           0);
 
 	FPlane DrawColor = Color.Plane();
+#if PLATFORM_WII
+	FLOAT FontScale;
+	UFont* MenuFont = WiiMenuFont( this, Font, FontScale );
+	if( MenuFont!=Font )
+	{
+		WiiDrawStringScaled( PolyFlags, this, MenuFont, FontScale, *InText, DrawColor, CheckHotKey );
+		return;
+	}
+#endif
 	DrawString( PolyFlags, this, Font, (INT) CurX, (INT) CurY, *InText, DrawColor, 1, CheckHotKey );
 
 	unguardexec;
@@ -759,6 +863,10 @@ void UCanvas::execTextSize( FFrame& Stack, RESULT_DECL )
 	INT XLi = 0;
 	INT YLi = 0;
 	INT W, H;
+#if PLATFORM_WII
+	FLOAT FontScale;
+	UFont* Font = WiiMenuFont( this, this->Font, FontScale );
+#endif
 
 	for( INT i=0; (*InText)[i]; i++)
 	{
@@ -771,6 +879,10 @@ void UCanvas::execTextSize( FFrame& Stack, RESULT_DECL )
 	
 	*XL = XLi;
 	*YL = YLi;
+#if PLATFORM_WII
+	*XL *= FontScale;
+	*YL *= FontScale;
+#endif
 
 	unguardexec;
 }

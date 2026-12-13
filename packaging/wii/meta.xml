@@ -2,7 +2,7 @@
 <app version="1">
 	<name>UT99-Wii</name>
 	<coder>Mayo</coder>
-	<version>0.8</version>
+	<version>0.8.5</version>
 	<release_date>20261129000000</release_date>
 	<short_description>Unreal Tournament'99 port</short_description>
 	<long_description>Unreal Tournament'99 for the Nintendo Wii</long_description>

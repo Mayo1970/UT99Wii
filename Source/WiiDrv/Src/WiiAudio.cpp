@@ -1,4 +1,5 @@
 #include "WiiAudio.h"
+#include "WiiAdpcm.h"
 #include <string.h>
 
 extern ENGINE_API UMusic* GWiiMenuSong;
@@ -229,6 +230,17 @@ UBOOL UWiiAudioSubsystem::Init()
 	unguard;
 }
 
+// Voice packs and the announcer are about 3 MB a map and few of them play; a late taunt is not noticed.
+static UBOOL WiiAudioRegisterOnPlay( USound* Sound )
+{
+	UObject* Top = Sound;
+	while( Top->GetOuter() )
+		Top = Top->GetOuter();
+	const TCHAR* Name = Top->GetName();
+	INT Length = appStrlen( Name );
+	return appStricmp(Name,TEXT("Announcer"))==0 || (Length>=5 && appStricmp(Name+Length-5,TEXT("Voice"))==0);
+}
+
 void UWiiAudioSubsystem::SetViewport( UViewport* InViewport )
 {
 	guard(UWiiAudioSubsystem::SetViewport);
@@ -259,7 +271,7 @@ void UWiiAudioSubsystem::SetViewport( UViewport* InViewport )
 		LoadMusic( Song );
 	}
 	for( TObjectIterator<USound> It; It; ++It )
-		if( It->Handle != WiiAudioRegistering )
+		if( It->Handle != WiiAudioRegistering && !WiiAudioRegisterOnPlay(*It) )
 			RegisterSound( *It );
 	unguard;
 }
@@ -267,8 +279,23 @@ void UWiiAudioSubsystem::SetViewport( UViewport* InViewport )
 void UWiiAudioSubsystem::LoadMusic( UMusic* Music )
 {
 	guard(UWiiAudioSubsystem::LoadMusic);
-	Music->Data.Load();
-	void* Context = Music->Data.Num() ? WiiAudioMusicLoad( &Music->Data(0), Music->Data.Num() ) : NULL;
+	void* Context = NULL;
+	FArchive* Ar = Music->Data.GetSavedAr();
+	if( !Music->Data.Num() && Ar && Music->Data.GetSavedPos()>0 && (Music!=GWiiMenuSong || !GWiiMenuSongHeld) )
+	{
+		// Same layout TLazyArray::Load reads: count, then the bytes.
+		INT PushedPos = Ar->Tell();
+		Ar->Seek( Music->Data.GetSavedPos() );
+		INT Count = 0;
+		*Ar << AR_INDEX(Count);
+		Context = WiiAudioMusicLoadStream( *Ar, Count );
+		Ar->Seek( PushedPos );
+	}
+	else
+	{
+		Music->Data.Load();
+		Context = Music->Data.Num() ? WiiAudioMusicLoad( &Music->Data(0), Music->Data.Num() ) : NULL;
+	}
 	// Entry holds the menu song in RAM: re-reading it from SD stalls the menu by 350 ms.
 	if( Music!=GWiiMenuSong || !GWiiMenuSongHeld )
 		Music->Data.Unload();
@@ -361,16 +388,19 @@ void UWiiAudioSubsystem::RegisterSound( USound* Sound )
 				DWORD Frames = DataBytes / ExpectedAlign;
 				DWORD PcmBytes = Frames * ExpectedAlign;
 				DWORD PcmOffset = (sizeof(FWiiAudioSample) + 31) & ~31u;
-				if( Frames && PcmBytes <= 0xffffffffu - PcmOffset )
+				// Mono sounds are kept as 4-bit ADPCM: a quarter of 16-bit PCM, so maps with many bots keep free memory.
+				UBOOL Adpcm = Channels == 1;
+				DWORD StoreBytes = Adpcm ? WiiAdpcmBytes(Frames) : PcmBytes;
+				if( Frames && Frames < 0x10000000u && StoreBytes <= 0xffffffffu - PcmOffset )
 				{
-					Sample = (FWiiAudioSample*)appMalloc( PcmOffset + PcmBytes, TEXT("Wii audio sample") );
+					Sample = (FWiiAudioSample*)appMalloc( PcmOffset + StoreBytes, TEXT("Wii audio sample") );
 					if( Sample )
 					{
 						Sample->Data = (BYTE*)Sample + PcmOffset;
 						Sample->Frames = Frames;
 						Sample->SampleRate = Rate;
 						Sample->Channels = (BYTE)Channels;
-						Sample->BitsPerSample = (BYTE)Bits;
+						Sample->BitsPerSample = (BYTE)(Adpcm ? 4 : Bits);
 						Sample->Loop = 0;
 						Sample->LoopStart = 0;
 						Sample->LoopEnd = Frames;
@@ -379,7 +409,9 @@ void UWiiAudioSubsystem::RegisterSound( USound* Sound )
 						Sound->Duration = (FLOAT)Frames / (FLOAT)Rate;
 						BYTE* Source = WaveInfo.SampleDataStart;
 						BYTE* Destination = (BYTE*)Sample->Data;
-						if( Bits == 8 )
+						if( Adpcm )
+							WiiAdpcmEncode( Source, Bits, Frames, Destination );
+						else if( Bits == 8 )
 						{
 							for( DWORD i=0; i<PcmBytes; ++i )
 								Destination[i] = (BYTE)((INT)Source[i] - 128);

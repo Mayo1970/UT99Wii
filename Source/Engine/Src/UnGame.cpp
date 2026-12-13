@@ -891,6 +891,14 @@ ULevel* UGameEngine::LoadMap( const FURL& URL, UPendingLevel* Pending, const TMa
 				Client->Viewports(i)->RenDev->Flush( 0 );
 #endif
 
+#ifdef PLATFORM_WII
+	// Only ServerTravel closes the ngStats log files; "open" leaked one file and its 32 KB buffer per map.
+	guard(WiiCloseStatLogs);
+	if( GLevel && GLevel->GetLevelInfo()->Game )
+		GLevel->GetLevelInfo()->Game->eventGameEnding();
+	unguard;
+#endif
+
 	// Notify of the level change, before we dissociate Viewport actors
 	guard(NotifyLevelChange);
 	if( GLevel )
@@ -912,6 +920,9 @@ ULevel* UGameEngine::LoadMap( const FURL& URL, UPendingLevel* Pending, const TMa
 	}
 	unguard;
 
+#ifdef PLATFORM_WII
+	UBOOL WiiLeavingMap = GLevel && GLevel!=GEntry;
+#endif
 	// Clean up game state.
 	guard(ExitLevel);
 	if( GLevel )
@@ -944,6 +955,18 @@ ULevel* UGameEngine::LoadMap( const FURL& URL, UPendingLevel* Pending, const TMa
 		GLevel = NULL;
 	}
 	unguard;
+
+#ifdef PLATFORM_WII
+	// Upstream frees the old map after the new one loads; both at once fragment MEM2 until a large block fails.
+	// Only between maps: at boot and from Entry nothing large is freed, and a net client's
+	// package map still holds its linkers here, so both keep the upstream order.
+	if( WiiLeavingMap && !Pending )
+	{
+		guard(WiiPurgeOldLevel);
+		CollectGarbage( RF_Native );
+		unguard;
+	}
+#endif
 
 	// Load the level and all objects under it, using the proper Guid.
 	guard(LoadLevel);
@@ -1176,6 +1199,33 @@ ULevel* UGameEngine::LoadMap( const FURL& URL, UPendingLevel* Pending, const TMa
 		// Init the game.
 		if( Info->Game )
 			Info->Game->eventInitGame( Options, Error );
+#ifdef PLATFORM_WII
+		if( Info->Game )
+		{
+			UIntProperty* InitialBotsProp = FindField<UIntProperty>( Info->Game->GetClass(), TEXT("InitialBots") );
+			if( InitialBotsProp )
+			{
+				INT* InitialBots = (INT*)((BYTE*)Info->Game + InitialBotsProp->Offset);
+				if( *InitialBots > WII_MAX_BOTS )
+				{
+					INT OldValue = *InitialBots;
+					*InitialBots = WII_MAX_BOTS;
+					debugf( NAME_Log, TEXT("Wii clamped InitialBots from %i to %i"), OldValue, *InitialBots );
+				}
+			}
+			UIntProperty* MinPlayersProp = FindField<UIntProperty>( Info->Game->GetClass(), TEXT("MinPlayers") );
+			if( MinPlayersProp )
+			{
+				INT* MinPlayers = (INT*)((BYTE*)Info->Game + MinPlayersProp->Offset);
+				if( *MinPlayers > WII_MAX_BOTS )
+				{
+					INT OldValue = *MinPlayers;
+					*MinPlayers = WII_MAX_BOTS;
+					debugf( NAME_Log, TEXT("Wii clamped MinPlayers from %i to %i"), OldValue, *MinPlayers );
+				}
+			}
+		}
+#endif
 
 		// Send PreBeginPlay.
 		for( i=0; i<GLevel->Actors.Num(); i++ )

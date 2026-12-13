@@ -9,6 +9,7 @@
 #include <ogc/system.h>
 #include <ogc/usbstorage.h>
 #include <sdcard/wiisd_io.h>
+#include <wiidrc/wiidrc.h>
 #include <wiiuse/wpad.h>
 #include <ogc/pad.h>
 #include <ogc/ipc.h>
@@ -284,6 +285,8 @@ static UBOOL WiiDrvInitStorage( INT Argc, char** Argv )
 	GWiiForceExit = ReturnToLoader;
 	WPAD_Init();
 	PAD_Init();
+	// Fails (no-op) on a Wii or plain vWii: the GamePad needs a Wii U VC inject.
+	WiiDRC_Init();
 	WPAD_SetPowerButtonCallback( WPADPowerCallback );
 
 	char DolRoot[1024];
@@ -329,6 +332,8 @@ void WiiDrvPump()
 {
 	WPAD_ScanPads();
 	GPadMask = PAD_ScanPads();
+	if( WiiDRC_ScanPads() && ((WiiDRC_ButtonsDown() & WIIDRC_BUTTON_HOME) || WiiDRC_ShutdownRequested()) )
+		WiiDrvLatchHome();
 	for( s32 Channel=0; Channel<4; ++Channel )
 	{
 		u32 Expansion;

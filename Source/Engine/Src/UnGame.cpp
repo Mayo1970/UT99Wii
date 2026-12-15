@@ -993,6 +993,7 @@ ULevel* UGameEngine::LoadMap( const FURL& URL, UPendingLevel* Pending, const TMa
 	VERIFY_CLASS_OFFSET( A, Actor,       TimerCounter  );
 	VERIFY_CLASS_OFFSET( A, PlayerPawn,  Player        );
 	VERIFY_CLASS_OFFSET( A, PlayerPawn,  MaxStepHeight );
+	VERIFY_CLASS_OFFSET( A, Mover,       KeyNum        );
 	unguard;
 
 	// Get LevelInfo.

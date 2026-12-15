@@ -1891,7 +1891,8 @@ enum EMoverEncroachType
 class ENGINE_API AMover : public ABrush
 {
 public:
-    BYTE MoverEncroachType;
+    // GCC packs these into the tail of ABrush's packed bColored; script starts them at the next DWORD.
+    BYTE MoverEncroachType GCC_ALIGN(4);
     BYTE MoverGlideType;
     BYTE BumpType;
     BYTE KeyNum;
